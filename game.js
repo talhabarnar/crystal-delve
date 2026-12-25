@@ -355,22 +355,36 @@ addEventListener("keydown", (e) => {
     case "KeyX": case "KeyE": press.digR = true; break;
     case "Space": e.preventDefault(); if (state === "play") press.flare = true; else onConfirm(); break;
     case "Enter": onConfirm(); break;
-    case "KeyP": case "Escape": togglePause(); break;
+    case "Escape": case "Backspace": if (state === "title") { menuBack(); break; } togglePause(); break;
+    case "KeyP": togglePause(); break;
     case "KeyR": if (state === "play") killPlayer("restart"); break;
     case "KeyM": syncAudioButtons(Sound.toggle()); break;
     case "KeyT": if (state === "title" || state === "paused" || state === "intro") setTheme(themeIndex + 1); break;
     case "KeyN": Music.toggle(); syncAudioButtons(); if (Music.enabled) resumeMusic(); break;
   }
   if (state === "title") {
-    const before = titleLevel;
-    if (e.code === "ArrowLeft") titleLevel = Math.max(0, titleLevel - 1);
-    if (e.code === "ArrowRight") titleLevel = Math.min(unlocked, titleLevel + 1);
-    if (before !== titleLevel) Sound.blip();
+    if (e.code === "ArrowUp" || e.code === "KeyW") menuMove(-1);
+    if (e.code === "ArrowDown" || e.code === "KeyS") menuMove(1);
   }
 });
 addEventListener("keyup", (e) => { if (KEYMAP[e.code]) keys[KEYMAP[e.code]] = false; });
 addEventListener("blur", () => { for (const k in keys) keys[k] = false; if (state === "play") togglePause(); });
-canvas.addEventListener("pointerdown", () => { audioKick(); if (state !== "play") onConfirm(); });
+function canvasPoint(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * CW / r.width, y: (e.clientY - r.top) * CH / r.height };
+}
+function hitMenu(p) { return menuHits.find((h) => p.x >= h.x && p.x <= h.x + h.w && p.y >= h.y && p.y <= h.y + h.h); }
+canvas.addEventListener("pointermove", (e) => {
+  if (state !== "title") return;
+  const h = hitMenu(canvasPoint(e));
+  if (h && h.i !== menu.sel) { menu.sel = h.i; menuHover(); }
+  canvas.style.cursor = h ? "pointer" : "default";
+});
+canvas.addEventListener("pointerdown", (e) => {
+  audioKick();
+  if (state === "title") { const h = hitMenu(canvasPoint(e)); if (h) { menu.sel = h.i; menuActivate(); } return; }
+  if (state !== "play") onConfirm();
+});
 
 // touch pad
 document.querySelectorAll("[data-key]").forEach((b) => {
@@ -378,7 +392,8 @@ document.querySelectorAll("[data-key]").forEach((b) => {
   const on = (e) => {
     e.preventDefault(); audioKick();
     if (k in keys) keys[k] = true;
-    if (state !== "play") onConfirm(); else if (k in press) press[k] = true;
+    if (state === "title") { if (k === "up") menuMove(-1); else if (k === "down") menuMove(1); else if (k === "left") menuBack(); else menuActivate(); }
+    else if (state !== "play") onConfirm(); else if (k in press) press[k] = true;
     b.classList.add("on");
   };
   const off = (e) => { e.preventDefault(); if (k in keys) keys[k] = false; b.classList.remove("on"); };
@@ -387,7 +402,7 @@ document.querySelectorAll("[data-key]").forEach((b) => {
 });
 document.getElementById("pauseBtn")?.addEventListener("click", () => togglePause());
 document.getElementById("muteBtn")?.addEventListener("click", () => { audioKick(); syncAudioButtons(Sound.toggle()); });
-document.getElementById("themeBtn")?.addEventListener("click", () => { audioKick(); setTheme(themeIndex + 1); });
+document.getElementById("themeBtn")?.addEventListener("click", () => { audioKick(); if (state === "title") { menu.screen = "themes"; menu.sel = themeIndex; Sound.select(); } else setTheme(themeIndex + 1); });
 document.getElementById("musicBtn")?.addEventListener("click", () => { audioKick(); Music.toggle(); syncAudioButtons(); if (Music.enabled) resumeMusic(); });
 function syncAudioButtons() {
   const m = document.getElementById("muteBtn"), b = document.getElementById("musicBtn");
@@ -396,7 +411,7 @@ function syncAudioButtons() {
 }
 function resumeMusic() {
   if (state === "title") Music.play("title");
-  else if (state === "play" || state === "paused") { Music.play(LEVEL_SONGS[levelIndex % LEVEL_SONGS.length]); Music.setEscape(exitOpen); }
+  else if (state === "play" || state === "paused") { Music.play(currentSong()); Music.setEscape(exitOpen); }
 }
 syncAudioButtons();
 
@@ -423,6 +438,10 @@ const THEMES = [
   { id: "caves", name: "Crystal Caves" },
   { id: "forge", name: "Molten Forge", rock: 14, sat: 42, light: -4, gem: 32, bg: 8, mote: "ember", dark: 0.6,
     ladder: ["#4b4d58", "#8d90a0", "#6a6d7c", "#c3c6d4"], vineHue: 18, crack: "#ff7a2a" },
+  { id: "jungle", name: "Jungle Ruins", rock: 92, sat: 22, light: 2, gem: 48, bg: 140, mote: "spore", dark: 0.55,
+    ladder: ["#5b4a2a", "#8f7a45", "#6f5b33", "#b9a36a"], vineHue: 105, crack: "#9be37a" },
+  { id: "neon", name: "Neon Abyss", rock: 262, sat: 30, light: -6, gem: 305, bg: 255, mote: "neon", dark: 0.62,
+    ladder: ["#1f6f8a", "#4fe3ff", "#2aa2c4", "#b8f6ff"], vineHue: 190, crack: "#ff4fd8" },
   { id: "frost", name: "Frost Hollow", rock: 205, sat: 26, light: 16, gem: 188, bg: 215, mote: "snow", dark: 0.5,
     ladder: ["#7d8fa3", "#c9d8e6", "#9fb2c4", "#eef6ff"], vineHue: 175, crack: "#bfe8ff" },
 ];
@@ -434,15 +453,66 @@ function paletteFor(i) {
 }
 function setTheme(n) {
   themeIndex = (n + THEMES.length) % THEMES.length; store.set("theme", themeIndex);
-  pal = paletteFor(state === "title" ? 0 : levelIndex);
-  buildBackground(state === "title" ? 0 : levelIndex); buildTiles();
-  themeToast = { text: "Theme: " + THEMES[themeIndex].name, t: 2 };
+  const ai = state === "title" ? 0 : artIndex();
+  pal = paletteFor(ai);
+  buildBackground(ai); buildTiles();
+  if (state !== "title") themeToast = { text: "Theme: " + THEMES[themeIndex].name, t: 2 };
   Sound.select();
 }
 let themeToast = null;
 
+// ---------------------------------------------------------------- profile: XP, levels, shards, upgrades
+const profile = Object.assign({ xp: 0, shards: 0, up: {}, bestDepth: 0 }, store.get("profile", {}));
+profile.up = profile.up || {};
+function saveProfile() { store.set("profile", profile); }
+const MAX_LEVEL = 50;
+const xpNeed = (n) => Math.round(60 * Math.pow(n, 1.55));
+function levelInfo() {
+  let l = 1, x = profile.xp;
+  while (l < MAX_LEVEL && x >= xpNeed(l)) { x -= xpNeed(l); l++; }
+  return { level: l, into: x, need: xpNeed(l) };
+}
+let runXP = 0, runShards = 0;
+function gainXP(n, fx, fy) {
+  const before = levelInfo().level;
+  profile.xp += n; runXP += n;
+  const after = levelInfo().level;
+  if (after > before && state !== "title") {
+    floater((fx != null ? fx : player.fx) + 0.5, (fy != null ? fy : player.fy) - 0.6, `LEVEL UP!  Lv ${after}`, "#ffe27a");
+    Sound.oneUp(); flash = Math.max(flash, 0.25);
+  }
+}
+function gainShards(n) { profile.shards += n; runShards += n; }
+const UPGRADES = [
+  { id: "cooler", name: "Cooled Drill", desc: "Each dig heats the drill 15% less", max: 3, cost: [15, 35, 60], req: [1, 4, 8] },
+  { id: "boots", name: "Swift Boots", desc: "Run and climb 7% faster", max: 3, cost: [20, 40, 70], req: [2, 6, 12] },
+  { id: "lamp", name: "Bright Lamp", desc: "Helmet lamp reaches 20% farther", max: 2, cost: [10, 30], req: [1, 5] },
+  { id: "hole", name: "Deep Charges", desc: "Holes stay open 0.8 s longer", max: 3, cost: [20, 45, 80], req: [2, 7, 14] },
+  { id: "flare", name: "Flare Pouch", desc: "+1 flare every level", max: 2, cost: [25, 60], req: [3, 10] },
+  { id: "combo", name: "Combo Keeper", desc: "Combo window +1.5 s", max: 2, cost: [25, 50], req: [4, 11] },
+  { id: "helmet", name: "Spare Helmets", desc: "+1 starting life", max: 2, cost: [30, 80], req: [5, 15] },
+  { id: "diamond", name: "Diamond Bit", desc: "Iron digs as fast and cool as rock", max: 1, cost: [60], req: [9] },
+  { id: "magnet", name: "Crystal Magnet", desc: "Grab crystals in the tiles beside you", max: 1, cost: [90], req: [12] },
+];
+const up = (id) => profile.up[id] || 0;
+const runSpeed = () => RUN * (1 + 0.07 * up("boots"));
+const climbSpeed = () => CLIMB * (1 + 0.07 * up("boots"));
+const holeOpen = () => HOLE_OPEN + 0.8 * up("hole");
+function buyUpgrade(u) {
+  const r = up(u.id);
+  if (r >= u.max) return "Already maxed";
+  if (levelInfo().level < u.req[r]) return `Needs miner level ${u.req[r]}`;
+  if (profile.shards < u.cost[r]) return `Needs ${u.cost[r]} shards`;
+  profile.shards -= u.cost[r]; profile.up[u.id] = r + 1; saveProfile();
+  return "ok";
+}
+
 // ---------------------------------------------------------------- game state
 let state = "title";        // title | intro | play | paused | dying | clear | over | win
+let mode = "campaign", depth = 1, endlessSeed = 1, endlessLevel = null;
+const difficulty = () => mode === "endless" ? Math.min(12, 1 + depth) : levelIndex;
+const levelData = () => mode === "endless" ? endlessLevel : LEVELS[levelIndex];
+const artIndex = () => mode === "endless" ? depth + 2 : levelIndex;
 let stateT = 0;
 let levelIndex = 0, titleLevel = 0, unlocked = store.get("unlocked", 0);
 let score = 0, lives = START_LIVES, levelStartScore = 0;
@@ -452,8 +522,8 @@ let particles = [], floaters = [], shake = 0, flash = 0, combo = 0, comboT = 0;
 let bgCanvas = null, tileCache = {};
 let deathReason = "";
 
-function loadLevel(i) {
-  const lv = LEVELS[i];
+function loadLevel() {
+  const lv = levelData(), i = artIndex();
   pal = paletteFor(i);
   grid = []; crystals = new Set(); holes = new Map(); enemies = [];
   exitOpen = false; levelTime = 0; combo = 0; comboT = 0;
@@ -469,16 +539,17 @@ function loadLevel(i) {
       grid[y].push(c);
     }
   }
+  for (const [x, y] of lv.vineGems || []) crystals.add(key(x, y));
   buildBackground(i);
   buildTiles();
 }
 
 function makeEntity(x, y) { return { x, y, fx: x, fy: y, moving: false, tx: x, ty: y, mdx: 0, mdy: 0, prog: 0, mspeed: 0, falling: false, dir: 1, anim: 0 }; }
-function makePlayer(x, y) { return Object.assign(makeEntity(x, y), { dead: false, digT: 0, heat: 0, overheat: 0, flares: 1, hang: false, climb: false }); }
+function makePlayer(x, y) { return Object.assign(makeEntity(x, y), { dead: false, digT: 0, heat: 0, overheat: 0, flares: 1 + up("flare"), hang: false, climb: false }); }
 function makeEnemy(x, y) {
   return Object.assign(makeEntity(x, y), {
     alive: true, trapped: 0, carry: false, carryT: 0, escape: false, stun: 0, spawnT: 0.6, respawnT: 0, waitT: rnd(0, 0.4),
-    speed: Math.min(4.6, 3.3 + levelIndex * 0.16), hue: rnd(255, 300), blink: rnd(1, 4),
+    speed: Math.min(4.7, 3.3 + difficulty() * 0.16), hue: rnd(255, 300), blink: rnd(1, 4),
   });
 }
 
@@ -549,10 +620,10 @@ function updatePlayer(dt) {
   if (press.digL || press.digR) { const d = press.digL ? -1 : 1; press.digL = press.digR = false; if (tryDig(d)) return; }
   if (press.flare) { press.flare = false; useFlare(); }
 
-  if (keys.up && onL && !isSolid(p.x, p.y - 1)) return startMove(p, 0, -1, CLIMB);
-  if (keys.down && !isSolid(p.x, p.y + 1) && (onL || onR || isLadder(p.x, p.y + 1))) return startMove(p, 0, 1, onR && !onL ? FALL : CLIMB);
-  if (keys.left && !isSolid(p.x - 1, p.y)) return startMove(p, -1, 0, RUN);
-  if (keys.right && !isSolid(p.x + 1, p.y)) return startMove(p, 1, 0, RUN);
+  if (keys.up && onL && !isSolid(p.x, p.y - 1)) return startMove(p, 0, -1, climbSpeed());
+  if (keys.down && !isSolid(p.x, p.y + 1) && (onL || onR || isLadder(p.x, p.y + 1))) return startMove(p, 0, 1, onR && !onL ? FALL : climbSpeed());
+  if (keys.left && !isSolid(p.x - 1, p.y)) return startMove(p, -1, 0, runSpeed());
+  if (keys.right && !isSolid(p.x + 1, p.y)) return startMove(p, 1, 0, runSpeed());
   // a click of the up key at the top of a ladder with an exit next to it
 }
 
@@ -588,18 +659,20 @@ function onPlayerArrive() {
   if (p.falling) { if (base(p.x, p.y) === "X") Sound.crumble(); }
   const k = key(p.x, p.y);
   if (crystals.has(k)) collectCrystal(p.x, p.y);
+  if (up("magnet")) for (const d of [-1, 1]) if (crystals.has(key(p.x + d, p.y))) collectCrystal(p.x + d, p.y);
   if (exitOpen && p.x === exitPos.x && p.y === exitPos.y) levelClear();
 }
 
 function collectCrystal(x, y) {
   crystals.delete(key(x, y));
   combo = comboT > 0 ? Math.min(combo + 1, 5) : 1;
-  comboT = 3.0;
+  comboT = 3.0 + 1.5 * up("combo");
   const pts = 200 * combo;
   score += pts;
   floater(x + 0.5, y, combo > 1 ? `+${pts} ×${combo}` : `+${pts}`, `hsl(${pal.gem},90%,75%)`);
   sparkle(x + 0.5, y + 0.5, 22, pal.gem);
   Sound.gem(combo);
+  gainXP(10 + 2 * (combo - 1), x, y); gainShards(1);
   checkAllCollected();
 }
 
@@ -617,15 +690,15 @@ function tryDig(d) {
   const tx = p.x + d, ty = p.y + 1;
   const inside = tx >= 0 && tx < W && ty < H;
   const mat = inside ? base(tx, ty) : "";
-  const iron = mat === "@";
+  const iron = mat === "@", soft = iron && up("diamond") > 0;
   // dig from anywhere: standing, on a ladder or hanging from a vine; rock and iron both give way
   const ok = p.overheat <= 0 && inside && (mat === "#" || iron) && !holeAt(tx, ty) &&
     !isSolid(tx, p.y) && !enemyAt(tx, p.y) && !enemyAt(tx, ty);
   if (!ok) { Sound.fizzle(); p.digT = 0.08; return false; }
-  holes.set(key(tx, ty), { x: tx, y: ty, state: "opening", t: 0, occ: null, iron, openT: iron ? HOLE_OPENING_IRON : HOLE_OPENING });
-  p.heat += iron ? HEAT_PER_DIG_IRON : HEAT_PER_DIG;
+  holes.set(key(tx, ty), { x: tx, y: ty, state: "opening", t: 0, occ: null, iron, openT: iron && !soft ? HOLE_OPENING_IRON : HOLE_OPENING });
+  p.heat += (iron && !soft ? HEAT_PER_DIG_IRON : HEAT_PER_DIG) * (1 - 0.15 * up("cooler"));
   if (p.heat >= 100) { p.heat = 100; p.overheat = OVERHEAT; p.wasHot = true; floater(p.x + 0.5, p.y - 0.2, "OVERHEAT", "#f86"); Sound.overheat(); }
-  p.digT = iron ? 0.4 : 0.22;
+  p.digT = iron && !soft ? 0.4 : 0.22;
   if (iron) { Sound.digIron(); sparkle(tx + 0.5, ty + 0.2, 18, 40); shake = Math.max(shake, 0.15); }
   else Sound.dig();
   puff(tx + 0.5, ty + 0.3, 12, iron ? "rgba(150,150,170," : `hsla(${pal.rock},${pal.sat}%,55%,`);
@@ -650,9 +723,9 @@ function updateHoles(dt) {
   for (const [k, h] of holes) {
     h.t += dt;
     if (h.state === "opening" && h.t >= h.openT) { h.state = "open"; h.t = 0; }
-    else if (h.state === "open" && h.t >= HOLE_OPEN) { h.state = "closing"; h.t = 0; Sound.holeClosing(); }
-    else if (h.state === "open" && h.t > HOLE_OPEN - 1.6) {
-      const u = (h.t - (HOLE_OPEN - 1.6)) / 1.6;
+    else if (h.state === "open" && h.t >= holeOpen()) { h.state = "closing"; h.t = 0; Sound.holeClosing(); }
+    else if (h.state === "open" && h.t > holeOpen() - 1.6) {
+      const u = (h.t - (holeOpen() - 1.6)) / 1.6;
       if (!h.nextTick || h.t >= h.nextTick) { Sound.holeTick(u); h.nextTick = h.t + 0.32 - 0.24 * u; }
     }
     else if (h.state === "closing" && h.t >= HOLE_CLOSING) {
@@ -664,7 +737,7 @@ function updateHoles(dt) {
         if (e.alive && Math.round(e.fx) === h.x && Math.round(e.fy) === h.y) {
           e.alive = false; e.respawnT = 1.8; e.trapped = 0; e.moving = false;
           if (e.carry) { e.carry = false; crystals.add(key(h.x, h.y - 1)); }  // never lose a crystal
-          score += 75; floater(h.x + 0.5, h.y, "+75", "#c9a0ff");
+          score += 75; floater(h.x + 0.5, h.y, "+75", "#c9a0ff"); gainXP(12, h.x, h.y);
           puff(h.x + 0.5, h.y + 0.5, 16, "rgba(170,120,255,");
           Sound.crush();
         }
@@ -784,7 +857,7 @@ function onEnemyArrive(e) {
   const h = holeAt(e.x, e.y);
   if (h && (h.state === "open" || h.state === "closing") && !h.occ && !e.escape) {
     h.occ = e; e.trapped = TRAP_TIME + rnd(-0.3, 0.3); e.falling = false;
-    score += 75; floater(e.x + 0.5, e.y, "+75", "#c9a0ff"); Sound.trap();
+    score += 75; floater(e.x + 0.5, e.y, "+75", "#c9a0ff"); Sound.trap(); gainXP(4, e.x, e.y);
     if (e.carry) {
       e.carry = false;
       const ty = e.y - 1;
@@ -800,11 +873,22 @@ function onEnemyArrive(e) {
 
 // ---------------------------------------------------------------- flow
 function startGame(fromLevel) {
-  score = 0; lives = START_LIVES; levelIndex = fromLevel;
+  mode = "campaign";
+  score = 0; lives = START_LIVES + up("helmet"); levelIndex = fromLevel; runXP = 0; runShards = 0;
   beginLevel();
 }
+function startEndless() {
+  mode = "endless"; depth = 1; endlessSeed = (Math.random() * 1e9) | 0;
+  score = 0; lives = START_LIVES + up("helmet"); runXP = 0; runShards = 0;
+  beginLevel();
+}
+let levelXP0 = 0, levelShards0 = 0;
 function beginLevel() {
-  loadLevel(levelIndex);
+  if (mode === "endless" && (!endlessLevel || endlessLevel.depth !== depth || endlessLevel.seed !== endlessSeed)) {
+    endlessLevel = Object.assign(Generator.generate(endlessSeed + depth * 31, depth), { depth, seed: endlessSeed });
+  }
+  levelXP0 = runXP; levelShards0 = runShards;
+  loadLevel();
   levelStartScore = score;
   press.digL = press.digR = press.flare = false;
   state = "intro"; stateT = 0;
@@ -819,7 +903,7 @@ function killPlayer(reason) {
 }
 function afterDeath() {
   lives--;
-  if (lives <= 0) { state = "over"; stateT = 0; saveBest(); Music.jingle("over"); return; }
+  if (lives <= 0) { state = "over"; stateT = 0; saveBest(); saveProfile(); Music.jingle("over"); return; }
   score = levelStartScore;
   beginLevel();
 }
@@ -828,23 +912,28 @@ function levelClear() {
   const timeBonus = Math.max(0, Math.round((150 - levelTime) * 10));
   clearInfo = { base: 1000, time: timeBonus };
   score += 1000 + timeBonus;
-  if (levelIndex % 2 === 1 && lives < 9) { lives++; clearInfo.life = true; setTimeout(() => Sound.oneUp(), 1300); }
-  unlocked = Math.max(unlocked, Math.min(LEVELS.length - 1, levelIndex + 1));
-  store.set("unlocked", unlocked);
+  gainXP(80 + 15 * difficulty()); gainShards(5);
+  clearInfo.xp = runXP - levelXP0; clearInfo.shards = runShards - levelShards0;
+  const lifeNow = mode === "endless" ? depth % 3 === 0 : levelIndex % 2 === 1;
+  if (lifeNow && lives < 9) { lives++; clearInfo.life = true; setTimeout(() => Sound.oneUp(), 1300); }
+  if (mode === "campaign") { unlocked = Math.max(unlocked, Math.min(LEVELS.length - 1, levelIndex + 1)); store.set("unlocked", unlocked); }
+  else { profile.bestDepth = Math.max(profile.bestDepth || 0, depth); }
+  saveProfile();
   Sound.warp(); Music.jingle("clear");
   saveBest();
 }
 let clearInfo = {};
 function saveBest() { if (score > best) { best = score; store.set("best", best); } }
 function onConfirm() {
-  if (state === "title") { Sound.select(); startGame(titleLevel); }
+  if (state === "title") { menuActivate(); return; }
   else if (state === "intro" && stateT > 0.3) enterPlay();
   else if (state === "clear" && stateT > 0.8) {
+    if (mode === "endless") { depth++; beginLevel(); return; }
     levelIndex++;
     if (levelIndex >= LEVELS.length) { state = "win"; stateT = 0; saveBest(); Music.jingle("win"); }
     else beginLevel();
   }
-  else if ((state === "over" || state === "win") && stateT > 1) { state = "title"; titleLevel = Math.min(unlocked, titleLevel); Music.play("title"); }
+  else if ((state === "over" || state === "win") && stateT > 1) toTitle();
 }
 function togglePause() {
   if (state === "play") { state = "paused"; Sound.blip(); Sound.duck(true); }
@@ -852,7 +941,13 @@ function togglePause() {
 }
 function enterPlay() {
   state = "play";
-  Music.play(LEVEL_SONGS[levelIndex % LEVEL_SONGS.length]);
+  Music.play(currentSong());
+}
+const currentSong = () => mode === "endless" ? ["glimmer", "delve", "undercurrent"][depth % 3] : LEVEL_SONGS[levelIndex % LEVEL_SONGS.length];
+function toTitle() {
+  state = "title"; menu.screen = "main"; menu.sel = 0; saveProfile();
+  pal = paletteFor(0); buildBackground(0); buildTiles();
+  Music.play("title");
 }
 
 // ---------------------------------------------------------------- update
@@ -895,9 +990,11 @@ function updateFx(dt) {
   particles = particles.filter((q) => q.life > 0);
   for (const f of floaters) { f.t += dt; f.y -= dt * 0.8; }
   floaters = floaters.filter((f) => f.t < 1.2);
-  if (state === "play" && Math.random() < dt * 6) {
+  if ((state === "play" || state === "title") && Math.random() < dt * 6) {
     // drifting motes
     if (pal.mote === "ember") particles.push({ x: rnd(0, W), y: H + 0.2, vx: rnd(-0.3, 0.3), vy: rnd(-1.6, -0.7), g: 0, life: rnd(4, 8), max: 8, r: rnd(0.7, 1.6), col: `hsla(${rnd(15, 40)},100%,${rnd(55, 70)}%,`, add: true, mote: true });
+    else if (pal.mote === "spore") particles.push({ x: rnd(0, W), y: rnd(0, H), vx: rnd(-0.15, 0.15), vy: rnd(-0.15, 0.1), g: 0, life: rnd(4, 7), max: 7, r: rnd(0.8, 1.8), col: `hsla(${rnd(80, 120)},70%,65%,`, add: true, mote: true, sway: rnd(0, 6) });
+    else if (pal.mote === "neon") particles.push({ x: rnd(0, W), y: rnd(0, H), vx: rnd(-0.6, 0.6), vy: rnd(-0.3, 0.3), g: 0, life: rnd(1.5, 3), max: 3, r: rnd(0.6, 1.3), col: `hsla(${Math.random() < 0.5 ? 190 : 310},100%,70%,`, add: true, mote: true });
     else if (pal.mote === "snow") particles.push({ x: rnd(0, W), y: -0.2, vx: rnd(-0.25, 0.25), vy: rnd(0.4, 0.9), g: 0, life: rnd(8, 14), max: 14, r: rnd(0.8, 1.8), col: "hsla(200,40%,95%,", add: false, mote: true, sway: rnd(0, 6) });
     else particles.push({ x: rnd(0, W), y: rnd(0, H), vx: rnd(-0.2, 0.2), vy: rnd(-0.4, -0.1), g: 0, life: rnd(2, 4), max: 4, r: rnd(0.6, 1.4), col: `hsla(${pal.gem},80%,80%,`, add: true, mote: true });
   }
@@ -1042,9 +1139,9 @@ function drawHole(h, px, py, v) {
   let frac = 0;
   if (h.state === "opening") frac = 1 - h.t / h.openT;
   if (h.state === "closing") frac = h.t / HOLE_CLOSING;
-  if (h.state === "open" && h.t > HOLE_OPEN - 1.2) {
+  if (h.state === "open" && h.t > holeOpen() - 1.2) {
     // warning: cracks start to glow
-    const w = (h.t - (HOLE_OPEN - 1.2)) / 1.2;
+    const w = (h.t - (holeOpen() - 1.2)) / 1.2;
     ctx.fillStyle = `hsla(${pal.rock},70%,60%,${0.25 * w * (0.5 + 0.5 * Math.sin(time * 20))})`;
     ctx.fillRect(px, py + T - 6, T, 2);
   }
@@ -1216,7 +1313,7 @@ function drawLighting() {
   const p = player;
   if (!p.dead) {
     const flick = 1 + Math.sin(time * 13) * 0.02 + Math.sin(time * 7.7) * 0.02;
-    cutLight(p.fx * T + T / 2, p.fy * T + T / 2, 5.2 * T * flick, 0.95);
+    cutLight(p.fx * T + T / 2, p.fy * T + T / 2, 5.2 * T * flick * (1 + 0.2 * up("lamp")), 0.95);
     cutLight(p.fx * T + T / 2 + p.dir * 2.2 * T, p.fy * T + T / 2, 3 * T, 0.6);
   }
   for (const k of crystals) { const [x, y] = k.split(",").map(Number); cutLight(x * T + T / 2, y * T + T / 2, 1.8 * T, 0.7); }
@@ -1255,9 +1352,14 @@ function drawHUD() {
   ctx.fillStyle = `hsla(${pal.gem},80%,60%,0.5)`; ctx.fillRect(0, HUD - 2, CW, 2);
   ctx.textAlign = "left"; ctx.textBaseline = "middle";
   ctx.font = "bold 13px 'Trebuchet MS', system-ui, sans-serif";
-  ctx.fillStyle = "#8a8fb8"; ctx.fillText(`LEVEL ${levelIndex + 1}`, 16, 16);
+  ctx.fillStyle = "#8a8fb8"; ctx.fillText(mode === "endless" ? `ENDLESS · DEPTH ${depth}` : `LEVEL ${levelIndex + 1}`, 16, 16);
   ctx.font = "bold 17px 'Trebuchet MS', system-ui, sans-serif";
-  ctx.fillStyle = "#e8e8ff"; ctx.fillText(LEVELS[levelIndex].name, 16, 35);
+  ctx.fillStyle = "#e8e8ff"; ctx.fillText(levelData().name, 16, 35);
+  // miner level + xp bar
+  const li = levelInfo();
+  ctx.font = "bold 11px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#ffe27a"; ctx.fillText(`MINER LV ${li.level}`, 540, 12);
+  ctx.fillStyle = "#1e2038"; ctx.fillRect(612, 8, 80, 5);
+  ctx.fillStyle = "#ffe27a"; ctx.fillRect(612, 8, 80 * (li.level >= MAX_LEVEL ? 1 : li.into / li.need), 5);
 
   ctx.textAlign = "center";
   ctx.font = "bold 13px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#8a8fb8"; ctx.fillText("SCORE", 330, 16);
@@ -1278,7 +1380,7 @@ function drawHUD() {
   // flares
   ctx.font = "bold 12px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#8a8fb8"; ctx.textAlign = "left";
   ctx.fillText("FLARE", 712, 16);
-  for (let i = 0; i < 1; i++) { ctx.fillStyle = player.flares > i ? "#ffd27a" : "#333650"; ctx.beginPath(); ctx.arc(724 + i * 14, 34, 6, 0, 7); ctx.fill(); }
+  for (let i = 0; i < 1 + up("flare"); i++) { ctx.fillStyle = player.flares > i ? "#ffd27a" : "#333650"; ctx.beginPath(); ctx.arc(724 + i * 14, 34, 6, 0, 7); ctx.fill(); }
   // heat
   ctx.fillStyle = "#8a8fb8"; ctx.fillText("DRILL HEAT", 772, 16);
   ctx.fillStyle = "#1e2038"; ctx.fillRect(772, 28, 108, 10);
@@ -1308,50 +1410,164 @@ function panel(title, lines, sub) {
 const isTouch = matchMedia("(pointer: coarse)").matches;
 const GO = isTouch ? "Tap to continue" : "Press Enter";
 function drawOverlay() {
-  if (state === "intro") panel(LEVELS[levelIndex].name, [`Level ${levelIndex + 1} of ${LEVELS.length}`, `Collect ${crystalsLeft()} crystals, then reach the portal.`], isTouch ? "Tap to start" : "Press Enter to start");
+  if (state === "intro") panel(levelData().name, [mode === "endless" ? `Endless Delve · depth ${depth}  (best ${profile.bestDepth || 0})` : `Level ${levelIndex + 1} of ${LEVELS.length}`, `Collect ${crystalsLeft()} crystals, then reach the portal.`], isTouch ? "Tap to start" : "Press Enter to start");
   else if (state === "paused") panel("Paused", ["P / Esc to resume", "R restarts the level (costs a life)", "M sound on/off   ·   N music on/off", "T theme: " + THEMES[themeIndex].name]);
   else if (state === "dying" && stateT > 0.5) panel(deathReason === "crushed" ? "Sealed in rock!" : deathReason === "restart" ? "Restarting…" : "Caught by a gloomling!", [lives - 1 > 0 ? `${lives - 1} ${lives - 1 === 1 ? "life" : "lives"} left` : "No lives left"]);
-  else if (state === "clear") panel("Level clear!", [`Clear bonus +${clearInfo.base}`, `Time bonus +${clearInfo.time}`, clearInfo.life ? "Extra life!" : `Score ${score}`], GO);
-  else if (state === "over") panel("Game over", [`Score ${score}`, `Best ${best}`], GO);
+  else if (state === "clear") panel(mode === "endless" ? `Depth ${depth} cleared!` : "Level clear!", [`Clear bonus +${clearInfo.base}   ·   Time bonus +${clearInfo.time}`, `+${clearInfo.xp} XP   ·   +${clearInfo.shards} ◆ shards   ·   Miner Lv ${levelInfo().level}`, clearInfo.life ? "Extra life!" : `Score ${score}`], mode === "endless" ? (isTouch ? "Tap to dig deeper" : "Press Enter to dig deeper") : GO);
+  else if (state === "over") panel("Game over", [mode === "endless" ? `Reached depth ${depth}   ·   best ${profile.bestDepth || 0}` : `Score ${score}   ·   best ${best}`, `This run: +${runXP} XP   ·   +${runShards} ◆ shards`, "Spend shards on upgrades in the main menu"], GO);
   else if (state === "win") panel("You reached the Heart!", ["Every vault is cleared.", `Final score ${score}`, `Best ${best}`], GO);
 }
 
 function drawTitle() {
   if (!bgCanvas) { pal = paletteFor(0); buildBackground(0); buildTiles(); }
   ctx.drawImage(bgCanvas, 0, HUD / 2);
-  ctx.fillStyle = "rgba(3,3,12,0.45)"; ctx.fillRect(0, 0, CW, CH);
-  // floating crystals
-  for (let i = 0; i < 9; i++) {
-    const x = 90 + i * 90, y = 120 + Math.sin(time * 1.3 + i) * 12;
-    drawGem(x, y, 8 + (i % 3) * 2, 160 + i * 25, time + i);
-  }
+  ctx.fillStyle = "rgba(3,3,12,0.5)"; ctx.fillRect(0, 0, CW, CH);
+  for (const q of particles) if (q.mote) { ctx.globalCompositeOperation = q.add ? "lighter" : "source-over"; ctx.fillStyle = q.col + clamp(q.life / q.max, 0, 1) * 0.6 + ")"; ctx.beginPath(); ctx.arc(q.x * T, q.y * T, q.r, 0, 7); ctx.fill(); }
+  ctx.globalCompositeOperation = "source-over";
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.font = "900 72px 'Trebuchet MS', system-ui, sans-serif";
-  const g = ctx.createLinearGradient(0, 180, 0, 260);
-  g.addColorStop(0, "#d8fbff"); g.addColorStop(1, "#4fb8e8");
-  ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillText("CRYSTAL DELVE", CW / 2 + 3, 223);
-  ctx.fillStyle = g; ctx.fillText("CRYSTAL DELVE", CW / 2, 220);
-  ctx.font = "18px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#b9bde0";
-  ctx.fillText("Dig. Climb. Outwit the gloomlings. Bring the light home.", CW / 2, 268);
+  const small = menu.screen !== "main";
+  for (let i = 0; i < 7; i++) drawGem(CW / 2 - 300 + i * 100, (small ? 36 : 56) + Math.sin(time * 1.3 + i) * 8, 6 + (i % 3) * 2, pal.gem - 60 + i * 25, time + i);
+  ctx.font = `900 ${small ? 40 : 60}px 'Trebuchet MS', system-ui, sans-serif`;
+  const ty = small ? 80 : 112;
+  const g = ctx.createLinearGradient(0, ty - 30, 0, ty + 30);
+  g.addColorStop(0, `hsl(${pal.gem},90%,90%)`); g.addColorStop(1, `hsl(${pal.gem},70%,58%)`);
+  ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillText("CRYSTAL DELVE", CW / 2 + 3, ty + 3);
+  ctx.fillStyle = g; ctx.fillText("CRYSTAL DELVE", CW / 2, ty);
 
-  const ctrl = isTouch
-    ? ["Use the on-screen pad to move and climb", "⟸ ⟹ dig left / right    ✦ flare stuns nearby gloomlings"]
-    : ["Arrows / WASD — move & climb      Z / X — dig left / right", "Space — flare (stuns nearby)    P — pause    M — sound    N — music"];
-  ctx.font = "15px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#8f94c0";
-  ctrl.forEach((l, i) => ctx.fillText(l, CW / 2, 340 + i * 24));
+  // profile strip
+  const li = levelInfo(), py = small ? 118 : 160;
+  ctx.font = "bold 14px 'Trebuchet MS', system-ui, sans-serif";
+  ctx.fillStyle = "#ffe27a"; ctx.fillText(`Miner Lv ${li.level}`, CW / 2 - 150, py);
+  ctx.fillStyle = "#1e2038"; ctx.fillRect(CW / 2 - 90, py - 4, 160, 8);
+  ctx.fillStyle = "#ffe27a"; ctx.fillRect(CW / 2 - 90, py - 4, 160 * (li.level >= MAX_LEVEL ? 1 : li.into / li.need), 8);
+  ctx.fillStyle = `hsl(${pal.gem},90%,78%)`; ctx.fillText(`◆ ${profile.shards}`, CW / 2 + 120, py);
 
-  ctx.font = "bold 16px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#e8e8ff";
-  const lvlTxt = unlocked > 0 ? `◀  Start at level ${titleLevel + 1}: ${LEVELS[titleLevel].name}  ▶` : "";
-  if (lvlTxt) ctx.fillText(lvlTxt, CW / 2, 418);
-  ctx.font = "bold 20px 'Trebuchet MS', system-ui, sans-serif";
-  ctx.fillStyle = `rgba(255,210,122,${0.6 + 0.4 * Math.sin(time * 4)})`;
-  ctx.fillText(isTouch ? "Tap to play" : "Press Enter to play", CW / 2, 460);
-  ctx.font = "14px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#9aa0cc";
-  ctx.fillText(`Theme: ${THEMES[themeIndex].name}   ${isTouch ? "(tap 🎨 to change)" : "(T to change)"}`, CW / 2, 492);
-  if (best) { ctx.fillStyle = "#7d82ad"; ctx.fillText(`Best score ${best}`, CW / 2, 514); }
-  drawToast();
+  menuHits = [];
+  const items = menuItems();
+  if (menu.screen === "upgrades") drawUpgrades(items, py + 26);
+  else {
+    const rowH = menu.screen === "main" ? 46 : 38, w = 420, x0 = CW / 2 - w / 2;
+    let y = (menu.screen === "main" ? 192 : py + 24);
+    if (menu.screen !== "main") { ctx.font = "bold 18px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#dfe2ff"; ctx.fillText({ levels: "Choose a level", themes: "Choose a theme" }[menu.screen], CW / 2, y + 4); y += 24; }
+    items.forEach((it, i) => {
+      const sel = i === menu.sel, h = rowH - 8;
+      ctx.fillStyle = sel ? `hsla(${pal.gem},70%,45%,0.35)` : "rgba(14,14,34,0.78)";
+      ctx.strokeStyle = sel ? `hsla(${pal.gem},90%,70%,0.9)` : "rgba(90,95,150,0.35)"; ctx.lineWidth = sel ? 2 : 1;
+      ctx.beginPath(); ctx.roundRect(x0, y, w, h, 10); ctx.fill(); ctx.stroke();
+      menuHits.push({ x: x0, y, w, h, i });
+      ctx.textAlign = "left"; ctx.font = `bold ${menu.screen === "main" ? 17 : 15}px 'Trebuchet MS', system-ui, sans-serif`;
+      ctx.fillStyle = it.locked ? "#5c6088" : sel ? "#ffffff" : "#c9cdef";
+      ctx.fillText((it.locked ? "🔒 " : "") + it.label, x0 + 18, y + h / 2 + 1);
+      if (it.sub) { ctx.textAlign = "right"; ctx.font = "13px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = sel ? "#e8e8ff" : "#8f94c0"; ctx.fillText(it.sub, x0 + w - 16, y + h / 2 + 1); }
+      if (it.theme != null) { // swatches
+        const th = THEMES[it.theme], p = paletteFor.call(null, 0), pp = th.id === "caves" ? PALETTES[0] : th;
+        [[pp.rock, pp.sat, 38], [pp.bg, 30, 18], [pp.gem, 90, 62]].forEach(([hh, ss, ll], k) => { ctx.fillStyle = `hsl(${hh},${ss}%,${ll}%)`; ctx.fillRect(x0 + w - 90 + k * 24, y + 8, 18, h - 16); });
+        if (it.theme === (store.get("theme", 0) | 0)) { ctx.textAlign = "right"; ctx.fillStyle = "#9ff"; ctx.font = "12px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillText("current", x0 + w - 100, y + h / 2 + 1); }
+      }
+      y += rowH;
+    });
+    ctx.textAlign = "center";
+  }
+  // footer
+  ctx.font = "13px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#8f94c0";
+  const hint = isTouch ? "▲ ▼ choose · any action button selects · ◀ back"
+    : menu.screen === "main" ? "↑ ↓ choose · Enter select · in game: arrows move, Z / X dig, Space flare, P pause"
+    : "↑ ↓ choose · Enter select · Esc back";
+  ctx.fillText(hint, CW / 2, CH - 40);
+  if (best && menu.screen === "main") { ctx.fillStyle = "#6f74a0"; ctx.fillText(`Best score ${best}`, CW / 2, CH - 62); }
   ctx.font = "12px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#555a80";
-  ctx.fillText("An original game · MIT licensed", CW / 2, CH - 18);
+  ctx.fillText("An original game · MIT licensed", CW / 2, CH - 16);
+  if (menu.msgT > 0) {
+    menu.msgT -= 1 / 60;
+    ctx.globalAlpha = clamp(menu.msgT, 0, 1);
+    ctx.font = "bold 15px 'Trebuchet MS', system-ui, sans-serif";
+    const w = ctx.measureText(menu.msg).width + 30;
+    ctx.fillStyle = "rgba(10,10,28,0.95)"; ctx.strokeStyle = "#ffe27a"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(CW / 2 - w / 2, 8, w, 30, 9); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#ffe27a"; ctx.fillText(menu.msg, CW / 2, 24); ctx.globalAlpha = 1;
+  }
+  drawToast();
+}
+function drawUpgrades(items, y0) {
+  const w = 640, x0 = CW / 2 - w / 2, rowH = 36, li = levelInfo();
+  let y = y0;
+  ctx.font = "bold 16px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#dfe2ff"; ctx.fillText("Upgrades — spend ◆ shards, unlock tiers by leveling up", CW / 2, y + 2); y += 18;
+  items.forEach((it, i) => {
+    const sel = i === menu.sel, h = rowH - 6;
+    ctx.fillStyle = sel ? `hsla(${pal.gem},70%,45%,0.35)` : "rgba(14,14,34,0.8)";
+    ctx.strokeStyle = sel ? `hsla(${pal.gem},90%,70%,0.9)` : "rgba(90,95,150,0.35)"; ctx.lineWidth = sel ? 2 : 1;
+    const ww = it.up ? w : 200, xx = it.up ? x0 : CW / 2 - 100;
+    ctx.beginPath(); ctx.roundRect(xx, y, ww, h, 8); ctx.fill(); ctx.stroke();
+    menuHits.push({ x: xx, y, w: ww, h, i });
+    ctx.textBaseline = "middle";
+    if (!it.up) { ctx.textAlign = "center"; ctx.font = "bold 15px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = sel ? "#fff" : "#c9cdef"; ctx.fillText(it.label, CW / 2, y + h / 2 + 1); y += rowH; return; }
+    const u = it.up, r = up(u.id), maxed = r >= u.max, lockLv = !maxed && li.level < u.req[r];
+    ctx.textAlign = "left"; ctx.font = "bold 15px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = sel ? "#fff" : "#d6d9f5";
+    ctx.fillText(u.name, xx + 14, y + h / 2 + 1);
+    for (let k = 0; k < u.max; k++) { ctx.fillStyle = k < r ? "#ffe27a" : "#33365a"; ctx.beginPath(); ctx.arc(xx + 160 + k * 13, y + h / 2, 4.5, 0, 7); ctx.fill(); }
+    ctx.font = "13px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#9aa0cc"; ctx.fillText(u.desc, xx + 210, y + h / 2 + 1);
+    ctx.textAlign = "right";
+    if (maxed) { ctx.fillStyle = "#7fe0a0"; ctx.fillText("MAX", xx + ww - 14, y + h / 2 + 1); }
+    else if (lockLv) { ctx.fillStyle = "#e07f7f"; ctx.fillText(`🔒 Lv ${u.req[r]}`, xx + ww - 14, y + h / 2 + 1); }
+    else { ctx.fillStyle = profile.shards >= u.cost[r] ? `hsl(${pal.gem},90%,78%)` : "#8a7f9a"; ctx.fillText(`◆ ${u.cost[r]}`, xx + ww - 14, y + h / 2 + 1); }
+    y += rowH;
+  });
+  ctx.textAlign = "center";
+}
+
+// ---------------------------------------------------------------- main menu
+const menu = { screen: "main", sel: 0, msg: "", msgT: 0 };
+let menuHits = [];
+function menuItems() {
+  if (menu.screen === "main") {
+    return [
+      { label: unlocked > 0 ? `Continue Campaign  ·  Level ${unlocked + 1}` : "Play Campaign", act: () => startGame(unlocked) },
+      { label: "Endless Delve", sub: profile.bestDepth ? `best depth ${profile.bestDepth}` : "new caves every time", act: () => startEndless() },
+      { label: "Levels", sub: `${unlocked + 1} / ${LEVELS.length} unlocked`, act: () => { menu.screen = "levels"; menu.sel = 0; } },
+      { label: "Themes", sub: THEMES[themeIndex].name, act: () => { menu.screen = "themes"; menu.sel = themeIndex; } },
+      { label: "Upgrades", sub: `◆ ${profile.shards} shards`, act: () => { menu.screen = "upgrades"; menu.sel = 0; } },
+      { label: `Sound: ${Sound.muted ? "Off" : "On"}   ·   Music: ${Music.enabled ? "On" : "Off"}`, act: () => cycleAudio() },
+    ];
+  }
+  if (menu.screen === "levels") {
+    return LEVELS.map((lv, i) => ({ label: `${i + 1}.  ${lv.name}`, locked: i > unlocked, act: () => { if (i <= unlocked) startGame(i); else flashMsg("Clear the previous level first"); } }))
+      .concat([{ label: "← Back", act: menuBack }]);
+  }
+  if (menu.screen === "themes") {
+    return THEMES.map((th, i) => ({ label: th.name, theme: i, act: () => { setTheme(i); menuBack(); } })).concat([{ label: "← Back", act: menuBack }]);
+  }
+  if (menu.screen === "upgrades") {
+    return UPGRADES.map((u) => ({ up: u, act: () => { const r = buyUpgrade(u); if (r === "ok") { Sound.oneUp(); flashMsg(`${u.name} → rank ${up(u.id)}`); } else { Sound.fizzle(); flashMsg(r); } } }))
+      .concat([{ label: "← Back", act: menuBack }]);
+  }
+  return [];
+}
+function cycleAudio() {
+  // On/On -> On/Off -> Off/Off -> On/On
+  if (!Sound.muted && Music.enabled) { Music.toggle(); }
+  else if (!Sound.muted && !Music.enabled) { Sound.toggle(); }
+  else { Sound.toggle(); if (!Music.enabled) Music.toggle(); Music.play("title"); }
+  syncAudioButtons();
+}
+function flashMsg(t) { menu.msg = t; menu.msgT = 2.2; }
+function menuMove(d) {
+  const n = menuItems().length;
+  menu.sel = (menu.sel + d + n) % n; menuHover();
+}
+function menuHover() {
+  Sound.blip();
+  const it = menuItems()[menu.sel];
+  if (menu.screen === "themes" && it && it.theme != null && it.theme !== themeIndex) { themeIndex = it.theme; pal = paletteFor(0); buildBackground(0); buildTiles(); }
+}
+function menuActivate() {
+  const it = menuItems()[menu.sel]; if (!it) return;
+  Sound.select(); it.act();
+}
+function menuBack() {
+  if (menu.screen === "main") return;
+  if (menu.screen === "themes") { themeIndex = clamp(store.get("theme", 0) | 0, 0, THEMES.length - 1); pal = paletteFor(0); buildBackground(0); buildTiles(); }
+  const from = menu.screen; menu.screen = "main";
+  menu.sel = { levels: 2, themes: 3, upgrades: 4 }[from] || 0; Sound.blip();
 }
 
 // ---------------------------------------------------------------- main loop
@@ -1366,7 +1582,8 @@ function frame(now) {
 
 // debug / testing hooks: ?level=N starts straight into a level
 const params = new URLSearchParams(location.search);
-if (params.has("level")) { const n = clamp((+params.get("level") || 1) - 1, 0, LEVELS.length - 1); unlocked = Math.max(unlocked, n); startGame(n); if (params.has("play")) state = "play"; }
+if (params.has("endless")) { startEndless(); if (params.has("play")) state = "play"; }
+else if (params.has("level")) { const n = clamp((+params.get("level") || 1) - 1, 0, LEVELS.length - 1); unlocked = Math.max(unlocked, n); startGame(n); if (params.has("play")) state = "play"; }
 window.__delve = {
   get state() { return state; }, get player() { return player; }, get enemies() { return enemies; }, get score() { return score; },
   get crystals() { return [...crystals]; }, get exit() { return exitPos; }, get exitOpen() { return exitOpen; }, get deathReason() { return deathReason; },
@@ -1381,6 +1598,7 @@ window.__delve = {
     }
     return null;
   },
+  startEndless, get depth() { return depth; }, get mode() { return mode; }, profile, levelInfo, menu, menuItems,
   q: { base, isSolid, isLadder, isRope, staticSupport, holeAt, navNeighbors, hasCrystal, W, H },
   keys, press, step: (dt) => update(dt), render, Music, Sound,
 };

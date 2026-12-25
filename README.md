@@ -28,6 +28,13 @@ When the rock grows back, anything still inside — gloomling or miner — is se
 | Music on / off | N | 🎵 |
 | Change theme (title / pause) | T | 🎨 |
 
+## Modes and progression
+
+- **Main menu** – Continue the campaign, start Endless Delve, pick any unlocked level, choose a theme, buy upgrades, and switch sound and music. It works with the keyboard, the mouse or touch.
+- **Endless Delve** – every cave is generated on the spot from a fresh seed, then checked by a solver so it can always be finished. Each depth brings more crystals, more gloomlings and faster ones. Your best depth is saved.
+- **Miner level** – earn XP for crystals (more with combos), for trapping and burying gloomlings, and for clearing levels. Your level (up to 50) unlocks higher upgrade tiers.
+- **Upgrades** – spend ◆ crystal shards (one per crystal, five per cleared level) on Cooled Drill, Swift Boots, Bright Lamp, Deep Charges (holes stay open longer), Flare Pouch, Combo Keeper, Spare Helmets, Diamond Bit (iron digs like rock) and Crystal Magnet.
+
 ## What makes it different
 
 The classic dig-and-trap formula is the starting point. Crystal Delve adds:
@@ -41,13 +48,14 @@ The classic dig-and-trap formula is the starting point. Crystal Delve adds:
 - **Time bonus and extra lives** – clear levels fast for bonus points; every second level gives an extra life.
 - **Adventure soundtrack** – an original synthesized score: a title theme and three level themes that switch to a faster “escape” mode once the portal opens, plus jingles for level start, clear, death, game over and victory. A cave reverb ties it all together.
 - **A sound for every step** – every footstep (left and right foot, stereo-panned, different on rock, iron and wood), every ladder rung, every hand-over-hand grab on a vine, gloomling footsteps that get louder as they come closer, plus ladder creaks, vine rustles, falling and landing, crumbling rock, the drill, rock that ticks faster and faster before it seals (listen for it when setting a trap), gloomlings getting trapped, escaping, crushed, respawning, snatching and dropping crystals, flares and the portal.
-- **Visual themes** – Crystal Caves (a palette per level), Molten Forge (iron ladders, glowing cracks, drifting embers) and Frost Hollow (icy rock, falling snow). Press T on the title or pause screen, or tap 🎨.
+- **Five visual themes** – Crystal Caves (a palette per level), Molten Forge (iron ladders, glowing cracks, embers), Jungle Ruins (mossy stone, drifting spores), Neon Abyss (neon ladders and sparks) and Frost Hollow (icy rock, falling snow). Choose one in the menu, with live preview, or press T in the pause screen.
 - **Lighting** – your helmet lamp, the crystals and the portal light up a dark cave; each level has its own palette.
 
-8 hand-made levels, from a gentle start to the five-gloomling *Heart of the Delve*. Your progress and best score are saved in the browser.
+8 hand-made campaign levels, from a gentle start to the five-gloomling *Heart of the Delve*, plus unlimited generated caves in Endless Delve. Progress, miner level, shards and upgrades are saved in your browser.
 
 ## Changelog
 
+- **1.3** – Main menu; Endless Delve with generated, solver-checked caves; miner XP and levels; upgrade shop; two more themes (Jungle Ruins, Neon Abyss).
 - **1.2** – Drill through iron bedrock; dig from ladders and vines; a sound for every footstep, rung and vine grab (stereo, surface-aware); gloomling footsteps; two new visual themes.
 - **1.1** – Full soundtrack and sound effects for every action; hole-closing audio warning; music toggle (N).
 - **1.0** – First release: 8 levels, drill heat, flares, combos, crumbling rock, glow-vines, dynamic lighting.
@@ -81,7 +89,7 @@ After editing, check that every crystal and the exit can be reached:
 node tools/check-levels.js
 ```
 
-Tip: `index.html?level=5` starts straight at level 5.
+Tip: `index.html?level=5` starts straight at level 5, and `index.html?endless` starts Endless Delve. The cave generator lives in [`generator.js`](generator.js).
 
 ## Originality
 
