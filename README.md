@@ -26,11 +26,13 @@ When the rock grows back, anything still inside — gloomling or miner — is se
 | Restart level (costs a life) | R | — |
 | Sound on / off | M | 🔊 |
 | Music on / off | N | 🎵 |
+| Change theme (title / pause) | T | 🎨 |
 
 ## What makes it different
 
 The classic dig-and-trap formula is the starting point. Crystal Delve adds:
 
+- **Dig anywhere, through anything** – dig from the ground, from a ladder or while hanging on a vine. The drill even cuts through iron bedrock: it is slower, heats the drill much more and throws sparks, so use it wisely.
 - **Drill heat** – every dig heats your drill. Dig too fast and it overheats, locking you out for a moment. Plan your holes.
 - **Flare** – one per level. It stuns every gloomling nearby for a few seconds; stunned gloomlings are harmless.
 - **Crystal combos** – grab crystals in quick succession for up to ×5 points.
@@ -38,13 +40,15 @@ The classic dig-and-trap formula is the starting point. Crystal Delve adds:
 - **Glow-vines** – hang from them and shimmy across gaps, or drop down at any point.
 - **Time bonus and extra lives** – clear levels fast for bonus points; every second level gives an extra life.
 - **Adventure soundtrack** – an original synthesized score: a title theme and three level themes that switch to a faster “escape” mode once the portal opens, plus jingles for level start, clear, death, game over and victory. A cave reverb ties it all together.
-- **A sound for every action** – footsteps, ladder creaks, vine rustles, falling and landing, crumbling rock, the drill, rock that ticks faster and faster before it seals (listen for it when setting a trap), gloomlings getting trapped, escaping, crushed, respawning, snatching and dropping crystals, flares and the portal.
+- **A sound for every step** – every footstep (left and right foot, stereo-panned, different on rock, iron and wood), every ladder rung, every hand-over-hand grab on a vine, gloomling footsteps that get louder as they come closer, plus ladder creaks, vine rustles, falling and landing, crumbling rock, the drill, rock that ticks faster and faster before it seals (listen for it when setting a trap), gloomlings getting trapped, escaping, crushed, respawning, snatching and dropping crystals, flares and the portal.
+- **Visual themes** – Crystal Caves (a palette per level), Molten Forge (iron ladders, glowing cracks, drifting embers) and Frost Hollow (icy rock, falling snow). Press T on the title or pause screen, or tap 🎨.
 - **Lighting** – your helmet lamp, the crystals and the portal light up a dark cave; each level has its own palette.
 
 8 hand-made levels, from a gentle start to the five-gloomling *Heart of the Delve*. Your progress and best score are saved in the browser.
 
 ## Changelog
 
+- **1.2** – Drill through iron bedrock; dig from ladders and vines; a sound for every footstep, rung and vine grab (stereo, surface-aware); gloomling footsteps; two new visual themes.
 - **1.1** – Full soundtrack and sound effects for every action; hole-closing audio warning; music toggle (N).
 - **1.0** – First release: 8 levels, drill heat, flares, combos, crumbling rock, glow-vines, dynamic lighting.
 

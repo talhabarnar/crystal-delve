@@ -7,7 +7,8 @@
 const W = 28, H = 16, T = 32, HUD = 52;
 const CW = W * T, CH = H * T + HUD;
 const RUN = 6.2, CLIMB = 5.2, FALL = 9.5;
-const HOLE_OPEN = 5.2, HOLE_OPENING = 0.28, HOLE_CLOSING = 0.9;
+const HOLE_OPEN = 5.2, HOLE_OPENING = 0.28, HOLE_OPENING_IRON = 0.6, HOLE_CLOSING = 0.9;
+const HEAT_PER_DIG_IRON = 55;
 const TRAP_TIME = 3.0;
 const HEAT_PER_DIG = 32, HEAT_COOL = 26, OVERHEAT = 1.5;
 const FLARE_RADIUS = 5.5, FLARE_STUN = 2.8;
@@ -46,7 +47,7 @@ const Sound = (() => {
       master = ac.createGain(); master.gain.value = muted ? 0 : VOL;
       master.connect(comp); comp.connect(ac.destination);
       sfx = ac.createGain(); sfx.gain.value = 0.9; sfx.connect(master);
-      mus = ac.createGain(); mus.gain.value = 0.42; mus.connect(master);
+      mus = ac.createGain(); mus.gain.value = 0.3; mus.connect(master);
       // cave reverb: generated decaying-noise impulse
       verb = ac.createConvolver();
       const len = ac.sampleRate * 2.4, ir = ac.createBuffer(2, len, ac.sampleRate);
@@ -58,6 +59,11 @@ const Sound = (() => {
       const nd = noiseBuf.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
     } catch (e) { ac = null; }
     return !!ac;
+  }
+  function outFor(o) {
+    const bus = o.bus || sfx;
+    if (o.pan == null || !ac.createStereoPanner) return bus;
+    const p = ac.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, o.pan)); p.connect(bus); return p;
   }
   // generic voice: oscillator -> filter -> gain envelope -> bus (+ reverb send)
   function tone(f, dur, o = {}) {
@@ -81,7 +87,7 @@ const Sound = (() => {
     g.gain.exponentialRampToValueAtTime(v, t0 + a);
     if (o.sustain) g.gain.setValueAtTime(v, Math.max(t0 + a, t0 + dur - r));
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    node.connect(g); g.connect(o.bus || sfx);
+    node.connect(g); g.connect(outFor(o));
     if (o.rev) { const s2 = ac.createGain(); s2.gain.value = o.rev; g.connect(s2); s2.connect(verbIn); }
     osc.start(t0); osc.stop(t0 + dur + 0.05);
   }
@@ -95,7 +101,7 @@ const Sound = (() => {
     const v = o.vol == null ? 0.2 : o.vol;
     g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(v, t0 + (o.attack || 0.004));
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    s.connect(fl); fl.connect(g); g.connect(o.bus || sfx);
+    s.connect(fl); fl.connect(g); g.connect(outFor(o));
     if (o.rev) { const s2 = ac.createGain(); s2.gain.value = o.rev; g.connect(s2); s2.connect(verbIn); }
     s.start(t0, Math.random() * 1.5); s.stop(t0 + dur + 0.05);
   }
@@ -106,7 +112,42 @@ const Sound = (() => {
     unlock() { if (ensure() && ac.state === "suspended") ac.resume(); },
     toggle() { muted = !muted; store.set("muted", muted); if (ensure()) master.gain.setTargetAtTime(muted ? 0 : VOL, ac.currentTime, 0.03); return muted; },
     get muted() { return muted; },
-    duck(on) { if (ensure()) mus.gain.setTargetAtTime(on ? 0.12 : 0.42, ac.currentTime, 0.15); },
+    duck(on) { if (ensure()) mus.gain.setTargetAtTime(on ? 0.1 : 0.3, ac.currentTime, 0.15); },
+
+    // --- per-footstep sounds (left/right alternate, panned to the miner's position)
+    foot(surface, pan) {
+      stepAlt ^= 1; const L = stepAlt, p = pan + (L ? -0.06 : 0.06), d = rv(0.95, 1.06);
+      if (surface === "iron") {
+        tone(rv(1650, 1900) * d, 0.09, { type: "triangle", vol: 0.05, pan: p, rev: 0.25 });
+        tone(rv(2650, 3000) * d, 0.06, { type: "sine", vol: 0.03, pan: p, rev: 0.25 });
+        noise(0.03, { type: "bandpass", f: 4200, q: 2, vol: 0.06, pan: p });
+        tone(L ? 120 : 105, 0.05, { type: "sine", vol: 0.1, pan: p });
+      } else if (surface === "wood") {
+        tone(rv(260, 300) * d, 0.07, { type: "triangle", vol: 0.1, lp: 1400, pan: p });
+        noise(0.04, { type: "bandpass", f: 1500, q: 1.5, vol: 0.06, pan: p });
+      } else if (surface === "squish") {
+        tone(300 * d, 0.1, { type: "sine", vol: 0.08, slide: 0.4, pan: p });
+      } else { // rock: heel thud + gravel
+        tone((L ? 92 : 80) * d, 0.06, { type: "sine", vol: 0.15, pan: p });
+        noise(0.055, { type: "bandpass", f: (L ? 950 : 750) * d, q: 1.1, vol: 0.1, pan: p });
+        if (Math.random() < 0.35) noise(0.03, { type: "highpass", f: 5000, vol: 0.025, delay: 0.03, pan: p });
+      }
+    },
+    rung(pan, i) {
+      const p = pan + (i % 2 ? -0.08 : 0.08), f = rv(430, 520);
+      tone(f, 0.06, { type: "triangle", vol: 0.09, lp: 2200, pan: p, rev: 0.15 });   // hand slaps the rung
+      tone(f * 0.5, 0.08, { type: "sine", vol: 0.08, delay: 0.035, pan: -p });        // foot follows
+      noise(0.035, { type: "bandpass", f: 2600, q: 3, vol: 0.04, pan: p });
+      if (Math.random() < 0.18) tone(rv(180, 240), 0.22, { type: "sawtooth", vol: 0.018, slide: 1.3, lp: 900, pan: p, delay: 0.04 }); // creak
+    },
+    grab(pan, i) { const p = pan + (i % 2 ? -0.1 : 0.1); noise(0.11, { type: "bandpass", f: rv(2400, 3600), q: 0.9, vol: 0.06, attack: 0.02, pan: p }); tone(rv(700, 900), 0.04, { type: "triangle", vol: 0.03, pan: p, delay: 0.02 }); },
+    gloomStep(pan, vol) { if (vol <= 0.02) return; tone(rv(240, 320), 0.11, { type: "sine", vol: 0.09 * vol, slide: 0.45, pan }); noise(0.07, { type: "lowpass", f: 700, vol: 0.06 * vol, pan }); },
+    digIron() {
+      tone(900, 0.5, { type: "sawtooth", vol: 0.07, slide: 1.8, lp: 4000, rev: 0.3 });              // grinding whine
+      noise(0.5, { type: "bandpass", f: 3200, fTo: 1800, q: 1.4, vol: 0.18, rev: 0.4 });           // sparks
+      [523, 1404, 2117, 2890].forEach((f, i) => tone(f, 1.0 - i * 0.15, { type: "sine", vol: 0.06 - i * 0.01, delay: 0.42, rev: 0.6 })); // clang ring
+      tone(60, 0.3, { type: "sine", vol: 0.3, slide: 0.6, delay: 0.4 });
+    },
 
     // --- movement
     step() { stepAlt ^= 1; noise(0.05, { type: "bandpass", f: stepAlt ? 900 : 700, q: 1.2, vol: 0.09 }); tone(stepAlt ? 95 : 82, 0.05, { type: "sine", vol: 0.12 }); },
@@ -317,6 +358,7 @@ addEventListener("keydown", (e) => {
     case "KeyP": case "Escape": togglePause(); break;
     case "KeyR": if (state === "play") killPlayer("restart"); break;
     case "KeyM": syncAudioButtons(Sound.toggle()); break;
+    case "KeyT": if (state === "title" || state === "paused" || state === "intro") setTheme(themeIndex + 1); break;
     case "KeyN": Music.toggle(); syncAudioButtons(); if (Music.enabled) resumeMusic(); break;
   }
   if (state === "title") {
@@ -345,6 +387,7 @@ document.querySelectorAll("[data-key]").forEach((b) => {
 });
 document.getElementById("pauseBtn")?.addEventListener("click", () => togglePause());
 document.getElementById("muteBtn")?.addEventListener("click", () => { audioKick(); syncAudioButtons(Sound.toggle()); });
+document.getElementById("themeBtn")?.addEventListener("click", () => { audioKick(); setTheme(themeIndex + 1); });
 document.getElementById("musicBtn")?.addEventListener("click", () => { audioKick(); Music.toggle(); syncAudioButtons(); if (Music.enabled) resumeMusic(); });
 function syncAudioButtons() {
   const m = document.getElementById("muteBtn"), b = document.getElementById("musicBtn");
@@ -375,6 +418,29 @@ const PALETTES = [
   { rock: 300, sat: 22, gem: 55, bg: 280 },
 ];
 
+// visual themes: "caves" keeps a palette per level, the others restyle every level
+const THEMES = [
+  { id: "caves", name: "Crystal Caves" },
+  { id: "forge", name: "Molten Forge", rock: 14, sat: 42, light: -4, gem: 32, bg: 8, mote: "ember", dark: 0.6,
+    ladder: ["#4b4d58", "#8d90a0", "#6a6d7c", "#c3c6d4"], vineHue: 18, crack: "#ff7a2a" },
+  { id: "frost", name: "Frost Hollow", rock: 205, sat: 26, light: 16, gem: 188, bg: 215, mote: "snow", dark: 0.5,
+    ladder: ["#7d8fa3", "#c9d8e6", "#9fb2c4", "#eef6ff"], vineHue: 175, crack: "#bfe8ff" },
+];
+let themeIndex = clamp(store.get("theme", 0) | 0, 0, THEMES.length - 1);
+function paletteFor(i) {
+  const th = THEMES[themeIndex];
+  if (th.id === "caves") return PALETTES[i % PALETTES.length];
+  return Object.assign({}, th, { rock: th.rock + ((i % 3) - 1) * 6, gem: th.gem + ((i % 4) - 1.5) * 8, bg: th.bg + ((i % 3) - 1) * 5 });
+}
+function setTheme(n) {
+  themeIndex = (n + THEMES.length) % THEMES.length; store.set("theme", themeIndex);
+  pal = paletteFor(state === "title" ? 0 : levelIndex);
+  buildBackground(state === "title" ? 0 : levelIndex); buildTiles();
+  themeToast = { text: "Theme: " + THEMES[themeIndex].name, t: 2 };
+  Sound.select();
+}
+let themeToast = null;
+
 // ---------------------------------------------------------------- game state
 let state = "title";        // title | intro | play | paused | dying | clear | over | win
 let stateT = 0;
@@ -388,7 +454,7 @@ let deathReason = "";
 
 function loadLevel(i) {
   const lv = LEVELS[i];
-  pal = PALETTES[i % PALETTES.length];
+  pal = paletteFor(i);
   grid = []; crystals = new Set(); holes = new Map(); enemies = [];
   exitOpen = false; levelTime = 0; combo = 0; comboT = 0;
   particles = []; floaters = [];
@@ -423,8 +489,7 @@ function isLadder(x, y) { const b = base(x, y); return b === "H" || (b === "S" &
 function isRope(x, y) { return base(x, y) === "-"; }
 function isSolid(x, y) {
   const b = base(x, y);
-  if (b === "@") return true;
-  if (b === "#") { const h = holeAt(x, y); return !h || h.state === "opening"; }
+  if (b === "#" || b === "@") { const h = holeAt(x, y); return !h || h.state === "opening"; }
   return false;
 }
 function enemyAt(x, y, except) {
@@ -435,8 +500,7 @@ function staticSupport(x, y) {
   const by = y + 1;
   if (by >= H) return true;
   const b = base(x, by);
-  if (b === "@") return true;
-  if (b === "#") { const h = holeAt(x, by); return !h || h.state === "opening" || !!h.occ; }
+  if (b === "#" || b === "@") { const h = holeAt(x, by); return !h || h.state === "opening" || !!h.occ; }
   return isLadder(x, by);
 }
 function supported(x, y, who) {
@@ -466,7 +530,12 @@ function updatePlayer(dt) {
   p.heat = Math.max(0, p.heat - HEAT_COOL * dt);
   if (p.overheat > 0) p.overheat -= dt;
   if (p.digT > 0) { p.digT -= dt; return; }
-  if (p.moving) { if (!advance(p, dt)) return; onPlayerArrive(); if (state !== "play") return; }
+  if (p.moving) {
+    const before = p.prog, arrived = advance(p, dt);
+    moveSounds(p, before, arrived ? 1 : p.prog);
+    if (!arrived) return;
+    onPlayerArrive(); if (state !== "play") return;
+  }
 
   const onL = isLadder(p.x, p.y), onR = isRope(p.x, p.y);
   p.hang = onR && !onL; p.climb = onL;
@@ -487,11 +556,36 @@ function updatePlayer(dt) {
   // a click of the up key at the top of a ladder with an exit next to it
 }
 
+// One sound per footstep / rung / hand-grab, timed inside each tile move.
+const panOf = (fx) => clamp((fx + 0.5) / W * 2 - 1, -1, 1) * 0.7;
+function surfaceAt(x, y) {
+  const b = base(x, y);
+  if (b === "@") return "iron";
+  if (b === "H" || (b === "S" && exitOpen)) return "wood";
+  for (const e of enemies) if (e.alive && e.x === x && e.y === y) return "squish";
+  return "rock";
+}
+function moveSounds(p, a, b) {
+  if (p.falling) return;
+  const cross = (m) => a < m && b >= m;
+  const pan = panOf(p.fx);
+  if (p.mdx) {
+    const fromRope = isRope(p.x, p.y), toRope = isRope(p.tx, p.ty);
+    if (fromRope || toRope) { [0.1, 0.6].forEach((m, i) => { if (cross(m)) Sound.grab(pan, i); }); return; }
+    [0.08, 0.58].forEach((m) => {
+      if (!cross(m)) return;
+      const cx = m < 0.5 ? p.x : p.tx;
+      if (isLadder(cx, p.y) && !staticSupport(cx, p.y)) Sound.rung(pan, 0); else Sound.foot(surfaceAt(cx, p.y + 1), pan);
+    });
+  } else if (p.mdy) {
+    const onLadder = isLadder(p.x, p.y) || isLadder(p.tx, p.ty);
+    if (!onLadder) return; // dropping from a vine
+    [0.02, 0.36, 0.7].forEach((m, i) => { if (cross(m)) Sound.rung(pan, i + (p.ty & 1)); });
+  }
+}
 function onPlayerArrive() {
   const p = player;
   if (p.falling) { if (base(p.x, p.y) === "X") Sound.crumble(); }
-  else if (p.mdx) { if (isRope(p.x, p.y)) Sound.rustle(); else Sound.step(); }
-  else if (p.mdy && (isLadder(p.x, p.y) || isLadder(p.x, p.y - p.mdy))) Sound.climb();
   const k = key(p.x, p.y);
   if (crystals.has(k)) collectCrystal(p.x, p.y);
   if (exitOpen && p.x === exitPos.x && p.y === exitPos.y) levelClear();
@@ -521,15 +615,20 @@ function tryDig(d) {
   const p = player;
   p.dir = d;
   const tx = p.x + d, ty = p.y + 1;
-  const ok = p.overheat <= 0 && base(tx, ty) === "#" && !holeAt(tx, ty) &&
-    !isSolid(tx, p.y) && !isLadder(tx, p.y) && !hasCrystal(tx, p.y) && !enemyAt(tx, p.y) && !enemyAt(tx, ty);
+  const inside = tx >= 0 && tx < W && ty < H;
+  const mat = inside ? base(tx, ty) : "";
+  const iron = mat === "@";
+  // dig from anywhere: standing, on a ladder or hanging from a vine; rock and iron both give way
+  const ok = p.overheat <= 0 && inside && (mat === "#" || iron) && !holeAt(tx, ty) &&
+    !isSolid(tx, p.y) && !enemyAt(tx, p.y) && !enemyAt(tx, ty);
   if (!ok) { Sound.fizzle(); p.digT = 0.08; return false; }
-  holes.set(key(tx, ty), { x: tx, y: ty, state: "opening", t: 0, occ: null });
-  p.heat += HEAT_PER_DIG;
+  holes.set(key(tx, ty), { x: tx, y: ty, state: "opening", t: 0, occ: null, iron, openT: iron ? HOLE_OPENING_IRON : HOLE_OPENING });
+  p.heat += iron ? HEAT_PER_DIG_IRON : HEAT_PER_DIG;
   if (p.heat >= 100) { p.heat = 100; p.overheat = OVERHEAT; p.wasHot = true; floater(p.x + 0.5, p.y - 0.2, "OVERHEAT", "#f86"); Sound.overheat(); }
-  p.digT = 0.22;
-  Sound.dig();
-  puff(tx + 0.5, ty + 0.3, 12, `hsla(${pal.rock},${pal.sat}%,55%,`);
+  p.digT = iron ? 0.4 : 0.22;
+  if (iron) { Sound.digIron(); sparkle(tx + 0.5, ty + 0.2, 18, 40); shake = Math.max(shake, 0.15); }
+  else Sound.dig();
+  puff(tx + 0.5, ty + 0.3, 12, iron ? "rgba(150,150,170," : `hsla(${pal.rock},${pal.sat}%,55%,`);
   beam = { x: p.x + 0.5 + d * 0.3, y: p.y + 0.55, tx: tx + 0.5, ty: ty + 0.4, t: 0.2 };
   return true;
 }
@@ -550,7 +649,7 @@ function useFlare() {
 function updateHoles(dt) {
   for (const [k, h] of holes) {
     h.t += dt;
-    if (h.state === "opening" && h.t >= HOLE_OPENING) { h.state = "open"; h.t = 0; }
+    if (h.state === "opening" && h.t >= h.openT) { h.state = "open"; h.t = 0; }
     else if (h.state === "open" && h.t >= HOLE_OPEN) { h.state = "closing"; h.t = 0; Sound.holeClosing(); }
     else if (h.state === "open" && h.t > HOLE_OPEN - 1.6) {
       const u = (h.t - (HOLE_OPEN - 1.6)) / 1.6;
@@ -632,8 +731,12 @@ function updateEnemy(e, dt) {
   if (e.spawnT > 0) { e.spawnT -= dt; return; }
   if (e.stun > 0) { e.stun -= dt; if (!e.falling) return; }
   if (e.moving) {
-    const sp = e.speed;
-    if (!advance(e, dt)) return;
+    const before = e.prog, arrived = advance(e, dt), after = arrived ? 1 : e.prog;
+    if (!e.falling && before < 0.5 && after >= 0.5) {
+      const dist = Math.hypot(e.fx - player.fx, e.fy - player.fy);
+      Sound.gloomStep(panOf(e.fx), clamp(1 - dist / 10, 0, 1));
+    }
+    if (!arrived) return;
     onEnemyArrive(e);
     if (e.trapped > 0 || !e.alive) return;
   }
@@ -788,13 +891,15 @@ function sparkle(x, y, n, hue) {
 }
 function floater(x, y, text, col) { floaters.push({ x, y, text, col, t: 0 }); }
 function updateFx(dt) {
-  for (const q of particles) { q.vy += q.g * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt; }
+  for (const q of particles) { q.vy += q.g * dt; q.x += (q.vx + (q.sway != null ? Math.sin(time * 1.5 + q.sway) * 0.3 : 0)) * dt; q.y += q.vy * dt; q.life -= dt; }
   particles = particles.filter((q) => q.life > 0);
   for (const f of floaters) { f.t += dt; f.y -= dt * 0.8; }
   floaters = floaters.filter((f) => f.t < 1.2);
   if (state === "play" && Math.random() < dt * 6) {
     // drifting motes
-    particles.push({ x: rnd(0, W), y: rnd(0, H), vx: rnd(-0.2, 0.2), vy: rnd(-0.4, -0.1), g: 0, life: rnd(2, 4), max: 4, r: rnd(0.6, 1.4), col: `hsla(${pal.gem},80%,80%,`, add: true, mote: true });
+    if (pal.mote === "ember") particles.push({ x: rnd(0, W), y: H + 0.2, vx: rnd(-0.3, 0.3), vy: rnd(-1.6, -0.7), g: 0, life: rnd(4, 8), max: 8, r: rnd(0.7, 1.6), col: `hsla(${rnd(15, 40)},100%,${rnd(55, 70)}%,`, add: true, mote: true });
+    else if (pal.mote === "snow") particles.push({ x: rnd(0, W), y: -0.2, vx: rnd(-0.25, 0.25), vy: rnd(0.4, 0.9), g: 0, life: rnd(8, 14), max: 14, r: rnd(0.8, 1.8), col: "hsla(200,40%,95%,", add: false, mote: true, sway: rnd(0, 6) });
+    else particles.push({ x: rnd(0, W), y: rnd(0, H), vx: rnd(-0.2, 0.2), vy: rnd(-0.4, -0.1), g: 0, life: rnd(2, 4), max: 4, r: rnd(0.6, 1.4), col: `hsla(${pal.gem},80%,80%,`, add: true, mote: true });
   }
 }
 
@@ -832,7 +937,7 @@ function buildTiles() {
   const r = mulberry(99);
   tileCache = { rock: [], crumble: [] };
   const rockTile = (variant, crumble) => makeTile((g) => {
-    const L = 30 + variant * 3;
+    const L = 30 + variant * 3 + (pal.light || 0);
     g.fillStyle = `hsl(${pal.rock},${pal.sat}%,${L}%)`; g.fillRect(0, 0, T, T);
     // two stones per tile, offset like masonry but rough
     const off = variant % 2 ? 8 : 18;
@@ -846,7 +951,7 @@ function buildTiles() {
     // occasional embedded glint
     if (variant === 2) { g.fillStyle = `hsla(${pal.gem},80%,70%,0.6)`; g.fillRect(22, 7, 2, 2); }
     if (crumble) {
-      g.strokeStyle = "rgba(0,0,0,0.45)"; g.lineWidth = 1; g.beginPath();
+      g.strokeStyle = pal.crack ? pal.crack + "88" : "rgba(0,0,0,0.45)"; g.lineWidth = 1; g.beginPath();
       g.moveTo(4, 4); g.lineTo(11, 12); g.lineTo(9, 20); g.lineTo(16, 28); g.moveTo(11, 12); g.lineTo(20, 10); g.stroke();
     }
   });
@@ -861,9 +966,10 @@ function buildTiles() {
     g.fillStyle = "rgba(255,255,255,0.06)"; g.beginPath(); g.moveTo(0, 0); g.lineTo(T, 0); g.lineTo(0, T); g.fill();
   });
   tileCache.ladder = makeTile((g) => {
-    g.fillStyle = "#8a5a2b"; g.fillRect(5, 0, 4, T); g.fillRect(T - 9, 0, 4, T);
-    g.fillStyle = "#c48a4a"; g.fillRect(5, 0, 1.5, T); g.fillRect(T - 9, 0, 1.5, T);
-    for (let y = 4; y < T; y += 9) { g.fillStyle = "#a8743c"; g.fillRect(7, y, T - 14, 3); g.fillStyle = "#e0a865"; g.fillRect(7, y, T - 14, 1); }
+    const [c1, c2, c3, c4] = pal.ladder || ["#8a5a2b", "#c48a4a", "#a8743c", "#e0a865"];
+    g.fillStyle = c1; g.fillRect(5, 0, 4, T); g.fillRect(T - 9, 0, 4, T);
+    g.fillStyle = c2; g.fillRect(5, 0, 1.5, T); g.fillRect(T - 9, 0, 1.5, T);
+    for (let y = 4; y < T; y += 9) { g.fillStyle = c3; g.fillRect(7, y, T - 14, 3); g.fillStyle = c4; g.fillRect(7, y, T - 14, 1); }
   });
   glowSprite = {};
 }
@@ -901,6 +1007,17 @@ function render() {
   ctx.restore();
   drawHUD();
   drawOverlay();
+  drawToast();
+}
+function drawToast() {
+  if (!themeToast) return;
+  themeToast.t -= 1 / 60; if (themeToast.t <= 0) { themeToast = null; return; }
+  ctx.globalAlpha = clamp(themeToast.t, 0, 1);
+  ctx.font = "bold 16px 'Trebuchet MS', system-ui, sans-serif"; ctx.textAlign = "center";
+  const w = ctx.measureText(themeToast.text).width + 30;
+  ctx.fillStyle = "rgba(10,10,28,0.9)"; ctx.beginPath(); ctx.roundRect(CW / 2 - w / 2, HUD + 30, w, 32, 10); ctx.fill();
+  ctx.fillStyle = `hsl(${pal.gem},90%,80%)`; ctx.fillText(themeToast.text, CW / 2, HUD + 47);
+  ctx.globalAlpha = 1;
 }
 
 function drawTiles() {
@@ -912,7 +1029,7 @@ function drawTiles() {
       if (!h) ctx.drawImage(tileCache.rock[v], px, py);
       else drawHole(h, px, py, v);
     } else if (c === "X") ctx.drawImage(tileCache.crumble[v], px, py);
-    else if (c === "@") ctx.drawImage(tileCache.bed, px, py);
+    else if (c === "@") { const h = holeAt(x, y); if (!h) ctx.drawImage(tileCache.bed, px, py); else drawHole(h, px, py, v); }
     else if (c === "H") ctx.drawImage(tileCache.ladder, px, py);
     else if (c === "-") drawVine(px, py, x);
     else if (c === "S" && exitOpen) drawCrystalLadder(px, py, y);
@@ -923,7 +1040,7 @@ function drawHole(h, px, py, v) {
   ctx.fillStyle = "rgba(0,0,0,0.75)"; ctx.fillRect(px, py, T, T);
   ctx.fillStyle = `hsla(${pal.rock},${pal.sat}%,20%,1)`; ctx.fillRect(px, py + T - 4, T, 4);
   let frac = 0;
-  if (h.state === "opening") frac = 1 - h.t / HOLE_OPENING;
+  if (h.state === "opening") frac = 1 - h.t / h.openT;
   if (h.state === "closing") frac = h.t / HOLE_CLOSING;
   if (h.state === "open" && h.t > HOLE_OPEN - 1.2) {
     // warning: cracks start to glow
@@ -933,13 +1050,15 @@ function drawHole(h, px, py, v) {
   }
   if (frac > 0) {
     const hh = Math.round(T * frac);
-    if (h.state === "opening") ctx.drawImage(tileCache.rock[v], 0, 0, T, T, px + (T - T * frac) / 2, py + (T - hh), T * frac, hh);
-    else ctx.drawImage(tileCache.rock[v], 0, T - hh, T, hh, px, py + T - hh, T, hh);
+    const img = h.iron ? tileCache.bed : tileCache.rock[v];
+    if (h.state === "opening") ctx.drawImage(img, 0, 0, T, T, px + (T - T * frac) / 2, py + (T - hh), T * frac, hh);
+    else ctx.drawImage(img, 0, T - hh, T, hh, px, py + T - hh, T, hh);
   }
 }
 function drawVine(px, py, x) {
   const y0 = py + 6;
-  ctx.strokeStyle = `hsl(${pal.gem - 60},55%,45%)`; ctx.lineWidth = 3;
+  const vh = pal.vineHue != null ? pal.vineHue : pal.gem - 60;
+  ctx.strokeStyle = `hsl(${vh},55%,45%)`; ctx.lineWidth = 3;
   ctx.beginPath();
   for (let i = 0; i <= T; i += 4) { const yy = y0 + Math.sin((x * T + i) * 0.25 + time * 1.5) * 1.5; i ? ctx.lineTo(px + i, yy) : ctx.moveTo(px, yy); }
   ctx.stroke();
@@ -1092,7 +1211,7 @@ function cutLight(x, y, r, strength = 1) {
 function drawLighting() {
   dctx.globalCompositeOperation = "source-over";
   dctx.clearRect(0, 0, CW, H * T);
-  dctx.fillStyle = "rgba(2,2,12,0.58)"; dctx.fillRect(0, 0, CW, H * T);
+  dctx.fillStyle = `rgba(2,2,12,${pal.dark || 0.58})`; dctx.fillRect(0, 0, CW, H * T);
   dctx.globalCompositeOperation = "destination-out";
   const p = player;
   if (!p.dead) {
@@ -1190,7 +1309,7 @@ const isTouch = matchMedia("(pointer: coarse)").matches;
 const GO = isTouch ? "Tap to continue" : "Press Enter";
 function drawOverlay() {
   if (state === "intro") panel(LEVELS[levelIndex].name, [`Level ${levelIndex + 1} of ${LEVELS.length}`, `Collect ${crystalsLeft()} crystals, then reach the portal.`], isTouch ? "Tap to start" : "Press Enter to start");
-  else if (state === "paused") panel("Paused", ["P / Esc to resume", "R restarts the level (costs a life)", "M sound on/off   ·   N music on/off"]);
+  else if (state === "paused") panel("Paused", ["P / Esc to resume", "R restarts the level (costs a life)", "M sound on/off   ·   N music on/off", "T theme: " + THEMES[themeIndex].name]);
   else if (state === "dying" && stateT > 0.5) panel(deathReason === "crushed" ? "Sealed in rock!" : deathReason === "restart" ? "Restarting…" : "Caught by a gloomling!", [lives - 1 > 0 ? `${lives - 1} ${lives - 1 === 1 ? "life" : "lives"} left` : "No lives left"]);
   else if (state === "clear") panel("Level clear!", [`Clear bonus +${clearInfo.base}`, `Time bonus +${clearInfo.time}`, clearInfo.life ? "Extra life!" : `Score ${score}`], GO);
   else if (state === "over") panel("Game over", [`Score ${score}`, `Best ${best}`], GO);
@@ -1198,7 +1317,7 @@ function drawOverlay() {
 }
 
 function drawTitle() {
-  if (!bgCanvas) { pal = PALETTES[0]; buildBackground(0); buildTiles(); }
+  if (!bgCanvas) { pal = paletteFor(0); buildBackground(0); buildTiles(); }
   ctx.drawImage(bgCanvas, 0, HUD / 2);
   ctx.fillStyle = "rgba(3,3,12,0.45)"; ctx.fillRect(0, 0, CW, CH);
   // floating crystals
@@ -1227,7 +1346,10 @@ function drawTitle() {
   ctx.font = "bold 20px 'Trebuchet MS', system-ui, sans-serif";
   ctx.fillStyle = `rgba(255,210,122,${0.6 + 0.4 * Math.sin(time * 4)})`;
   ctx.fillText(isTouch ? "Tap to play" : "Press Enter to play", CW / 2, 460);
-  if (best) { ctx.font = "14px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#7d82ad"; ctx.fillText(`Best score ${best}`, CW / 2, 500); }
+  ctx.font = "14px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#9aa0cc";
+  ctx.fillText(`Theme: ${THEMES[themeIndex].name}   ${isTouch ? "(tap 🎨 to change)" : "(T to change)"}`, CW / 2, 492);
+  if (best) { ctx.fillStyle = "#7d82ad"; ctx.fillText(`Best score ${best}`, CW / 2, 514); }
+  drawToast();
   ctx.font = "12px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#555a80";
   ctx.fillText("An original game · MIT licensed", CW / 2, CH - 18);
 }
