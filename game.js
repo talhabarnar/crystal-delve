@@ -27,49 +27,273 @@ const store = {
 };
 
 // ---------------------------------------------------------------- audio
+// Everything is synthesized with WebAudio: no audio files. All melodies are original.
+const NOTE_IDX = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+function nf(n) { // "C#5" -> Hz
+  const m = /^([A-G])([#b]?)(-?\d)$/.exec(n); if (!m) return 0;
+  const midi = 12 * (+m[3] + 1) + NOTE_IDX[m[1]] + (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0);
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
 const Sound = (() => {
-  let ac = null, master = null, muted = store.get("muted", false);
+  let ac = null, master, sfx, mus, verb, verbIn, noiseBuf;
+  let muted = store.get("muted", false);
+  const VOL = 0.55;
   function ensure() {
     if (ac) return true;
     try {
       ac = new (window.AudioContext || window.webkitAudioContext)();
-      master = ac.createGain(); master.gain.value = muted ? 0 : 0.35; master.connect(ac.destination);
+      const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4;
+      master = ac.createGain(); master.gain.value = muted ? 0 : VOL;
+      master.connect(comp); comp.connect(ac.destination);
+      sfx = ac.createGain(); sfx.gain.value = 0.9; sfx.connect(master);
+      mus = ac.createGain(); mus.gain.value = 0.42; mus.connect(master);
+      // cave reverb: generated decaying-noise impulse
+      verb = ac.createConvolver();
+      const len = ac.sampleRate * 2.4, ir = ac.createBuffer(2, len, ac.sampleRate);
+      for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2); }
+      verb.buffer = ir;
+      verbIn = ac.createGain(); verbIn.gain.value = 0.32; verbIn.connect(verb);
+      const vOut = ac.createGain(); vOut.gain.value = 0.55; verb.connect(vOut); vOut.connect(master);
+      noiseBuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+      const nd = noiseBuf.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
     } catch (e) { ac = null; }
     return !!ac;
   }
-  function tone(f, dur, type = "square", vol = 0.3, slide = 0, delay = 0) {
-    if (!ensure()) return;
-    const t0 = ac.currentTime + delay;
-    const o = ac.createOscillator(), g = ac.createGain();
-    o.type = type; o.frequency.setValueAtTime(f, t0);
-    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, f + slide), t0 + dur);
+  // generic voice: oscillator -> filter -> gain envelope -> bus (+ reverb send)
+  function tone(f, dur, o = {}) {
+    if (!ensure() || !f) return;
+    const t0 = (o.at != null ? o.at : ac.currentTime) + (o.delay || 0);
+    const osc = ac.createOscillator(), g = ac.createGain();
+    osc.type = o.type || "square";
+    osc.frequency.setValueAtTime(f, t0);
+    if (o.slide) osc.frequency.exponentialRampToValueAtTime(Math.max(20, f * o.slide), t0 + (o.slideTime || dur));
+    if (o.detune) osc.detune.value = o.detune;
+    if (o.vib) { const l = ac.createOscillator(), lg = ac.createGain(); l.frequency.value = o.vibRate || 5.5; lg.gain.value = f * o.vib; l.connect(lg); lg.connect(osc.frequency); l.start(t0 + 0.12); l.stop(t0 + dur + 0.1); }
+    let node = osc;
+    if (o.lp || o.hp || o.bp) {
+      const fl = ac.createBiquadFilter(); fl.type = o.lp ? "lowpass" : o.hp ? "highpass" : "bandpass";
+      fl.frequency.value = o.lp || o.hp || o.bp; if (o.q) fl.Q.value = o.q;
+      if (o.lpTo) fl.frequency.exponentialRampToValueAtTime(o.lpTo, t0 + dur);
+      osc.connect(fl); node = fl;
+    }
+    const v = o.vol == null ? 0.2 : o.vol, a = o.attack || 0.005, r = o.release || Math.min(0.25, dur * 0.6);
     g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(vol, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(v, t0 + a);
+    if (o.sustain) g.gain.setValueAtTime(v, Math.max(t0 + a, t0 + dur - r));
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + dur + 0.02);
+    node.connect(g); g.connect(o.bus || sfx);
+    if (o.rev) { const s2 = ac.createGain(); s2.gain.value = o.rev; g.connect(s2); s2.connect(verbIn); }
+    osc.start(t0); osc.stop(t0 + dur + 0.05);
   }
-  function noise(dur, vol = 0.3, hp = 400) {
+  function noise(dur, o = {}) {
     if (!ensure()) return;
-    const n = Math.floor(ac.sampleRate * dur), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
-    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
-    const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
-    f.type = "highpass"; f.frequency.value = hp; g.gain.value = vol;
-    s.buffer = b; s.connect(f); f.connect(g); g.connect(master); s.start();
+    const t0 = (o.at != null ? o.at : ac.currentTime) + (o.delay || 0);
+    const s = ac.createBufferSource(), fl = ac.createBiquadFilter(), g = ac.createGain();
+    s.buffer = noiseBuf; s.loop = true;
+    fl.type = o.type || "highpass"; fl.frequency.setValueAtTime(o.f || 800, t0); if (o.q) fl.Q.value = o.q;
+    if (o.fTo) fl.frequency.exponentialRampToValueAtTime(o.fTo, t0 + dur);
+    const v = o.vol == null ? 0.2 : o.vol;
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(v, t0 + (o.attack || 0.004));
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    s.connect(fl); fl.connect(g); g.connect(o.bus || sfx);
+    if (o.rev) { const s2 = ac.createGain(); s2.gain.value = o.rev; g.connect(s2); s2.connect(verbIn); }
+    s.start(t0, Math.random() * 1.5); s.stop(t0 + dur + 0.05);
+  }
+  const rv = (a, b) => a + Math.random() * (b - a);
+  let stepAlt = 0;
+  return {
+    ensure, tone, noise, get ac() { return ac; }, get mus() { return mus; },
+    unlock() { if (ensure() && ac.state === "suspended") ac.resume(); },
+    toggle() { muted = !muted; store.set("muted", muted); if (ensure()) master.gain.setTargetAtTime(muted ? 0 : VOL, ac.currentTime, 0.03); return muted; },
+    get muted() { return muted; },
+    duck(on) { if (ensure()) mus.gain.setTargetAtTime(on ? 0.12 : 0.42, ac.currentTime, 0.15); },
+
+    // --- movement
+    step() { stepAlt ^= 1; noise(0.05, { type: "bandpass", f: stepAlt ? 900 : 700, q: 1.2, vol: 0.09 }); tone(stepAlt ? 95 : 82, 0.05, { type: "sine", vol: 0.12 }); },
+    climb() { tone(rv(520, 600), 0.045, { type: "triangle", vol: 0.07, lp: 1800 }); noise(0.03, { type: "bandpass", f: 2400, q: 3, vol: 0.05 }); },
+    rustle() { noise(0.12, { type: "bandpass", f: rv(2500, 3500), q: 0.8, vol: 0.07, attack: 0.03 }); },
+    fall() { tone(900, 0.45, { type: "sine", vol: 0.05, slide: 0.35 }); },
+    land(h) { const k = Math.min(1, 0.4 + h * 0.15); tone(70, 0.16, { type: "sine", vol: 0.28 * k, slide: 0.5 }); noise(0.1, { type: "lowpass", f: 600, vol: 0.14 * k }); },
+    crumble() { noise(0.35, { type: "bandpass", f: 500, fTo: 150, q: 0.7, vol: 0.28, rev: 0.4 }); for (let i = 0; i < 4; i++) tone(rv(150, 300), 0.06, { type: "square", vol: 0.05, lp: 900, delay: i * 0.05 }); },
+
+    // --- digging (the core tactic: make it feel good)
+    dig() {
+      tone(180, 0.22, { type: "sawtooth", vol: 0.12, slide: 3.2, lp: 2500 });       // drill whine up
+      noise(0.26, { type: "bandpass", f: 1200, fTo: 300, q: 0.9, vol: 0.3, rev: 0.3 }); // rock spray
+      tone(65, 0.25, { type: "sine", vol: 0.32, slide: 0.6, delay: 0.05 });           // thump
+      for (let i = 0; i < 3; i++) tone(rv(300, 700), 0.04, { type: "triangle", vol: 0.06, delay: 0.08 + i * 0.05 }); // pebbles
+    },
+    fizzle() { tone(240, 0.14, { type: "sawtooth", vol: 0.08, slide: 0.5, lp: 1200 }); noise(0.08, { f: 3000, vol: 0.05 }); },
+    holeTick(urgency) { tone(1100 + urgency * 500, 0.03, { type: "square", vol: 0.035 + urgency * 0.03, lp: 3000 }); },
+    holeClosing() { noise(0.9, { type: "lowpass", f: 200, fTo: 500, vol: 0.12, attack: 0.3 }); },
+    holeSeal() { tone(55, 0.22, { type: "sine", vol: 0.25 }); noise(0.15, { type: "lowpass", f: 400, vol: 0.12 }); },
+    overheat() { [0, 0.14].forEach((d) => tone(880, 0.1, { type: "square", vol: 0.1, lp: 2500, delay: d })); noise(0.6, { f: 4000, vol: 0.06, delay: 0.05 }); },
+    ready() { tone(1320, 0.12, { type: "sine", vol: 0.09, rev: 0.3 }); tone(1760, 0.18, { type: "sine", vol: 0.07, delay: 0.07, rev: 0.3 }); },
+
+    // --- treasure
+    gem(c) {
+      const base = ["E5", "G5", "A5", "B5", "D6", "E6"][Math.min(c, 6) - 1] || "E5", f = nf(base);
+      tone(f, 0.18, { type: "triangle", vol: 0.16, rev: 0.6 }); tone(f * 1.5, 0.28, { type: "sine", vol: 0.11, delay: 0.05, rev: 0.6 });
+      tone(f * 2, 0.35, { type: "sine", vol: 0.06, delay: 0.1, rev: 0.7 });
+    },
+    portal() { ["A4", "C#5", "E5", "A5", "C#6", "E6"].forEach((n, i) => tone(nf(n), 0.9, { type: "triangle", vol: 0.1, delay: i * 0.07, rev: 0.8, vib: 0.01 })); noise(1.2, { type: "bandpass", f: 3000, fTo: 8000, vol: 0.05, attack: 0.4, rev: 0.5 }); },
+    warp() { tone(200, 0.7, { type: "sine", vol: 0.18, slide: 8, rev: 0.6 }); noise(0.7, { type: "bandpass", f: 400, fTo: 6000, q: 2, vol: 0.12, rev: 0.6 }); },
+    oneUp() { ["C5", "E5", "G5", "C6", "G5", "C6"].forEach((n, i) => tone(nf(n), 0.09, { type: "square", vol: 0.07, lp: 4000, delay: i * 0.07 })); },
+
+    // --- gloomlings
+    trap() { tone(420, 0.25, { type: "triangle", vol: 0.15, slide: 0.45, vib: 0.06, vibRate: 14 }); tone(140, 0.12, { type: "sine", vol: 0.2, delay: 0.05 }); },
+    escape() { tone(200, 0.16, { type: "triangle", vol: 0.1, slide: 2.2 }); },
+    crush() { noise(0.4, { type: "lowpass", f: 900, fTo: 120, vol: 0.4, rev: 0.4 }); tone(80, 0.45, { type: "square", vol: 0.14, slide: 0.4, lp: 600 }); tone(320, 0.3, { type: "sawtooth", vol: 0.06, slide: 0.3, lp: 1200, delay: 0.08 }); },
+    respawn() { tone(160, 0.7, { type: "sine", vol: 0.09, slide: 2.5, vib: 0.04, rev: 0.8 }); },
+    snatch() { tone(700, 0.12, { type: "square", vol: 0.06, slide: 0.6, lp: 2000 }); },
+    clink() { tone(nf("E6"), 0.15, { type: "triangle", vol: 0.07, rev: 0.5 }); },
+    stun() { tone(1500, 0.25, { type: "sine", vol: 0.05, vib: 0.08, vibRate: 20 }); },
+
+    // --- big moments
+    flare() { noise(0.7, { type: "bandpass", f: 1500, fTo: 6000, vol: 0.25, rev: 0.6 }); tone(1600, 0.6, { type: "sine", vol: 0.12, slide: 0.4, rev: 0.7 }); tone(100, 0.3, { type: "sine", vol: 0.25 }); },
+    die() { tone(520, 0.8, { type: "sawtooth", vol: 0.16, slide: 0.2, lp: 2000, lpTo: 300 }); noise(0.5, { type: "lowpass", f: 1500, fTo: 200, vol: 0.18, rev: 0.5 }); },
+    blip() { tone(660, 0.05, { type: "square", vol: 0.06, lp: 3000 }); },
+    select() { tone(880, 0.08, { type: "triangle", vol: 0.1 }); tone(1320, 0.12, { type: "triangle", vol: 0.08, delay: 0.06, rev: 0.3 }); },
+  };
+})();
+
+// ---------------------------------------------------------------- music
+// Original compositions. Each bar is 16 sixteenth-note steps:
+// note name = new note, "-" = hold, "." = rest.
+const SONGS = {
+  title: {
+    bpm: 84, pad: true, drums: null, bass: "x...............", arp: 4,
+    chords: [["A3", "C4", "E4"], ["E3", "G3", "B3"], ["F3", "A3", "C4"], ["G3", "B3", "D4"]],
+    lead: [
+      "A4 - - - - - E5 - - - D5 - C5 - - -",
+      "B4 - - - - - - - G4 - - - - - - -",
+      "A4 - - - C5 - - - F5 - - - E5 - - -",
+      "D5 - - - - - - - . . . . . . . .",
+    ],
+  },
+  delve: {
+    bpm: 112, pad: true, drums: "k.h.s.h.k.hks.h.", bass: "x..x..x.x..x.o..", arp: 1,
+    chords: [["A3", "C4", "E4"], ["F3", "A3", "C4"], ["C4", "E4", "G4"], ["G3", "B3", "D4"], ["A3", "C4", "E4"], ["F3", "A3", "C4"], ["G3", "B3", "D4"], ["E3", "G#3", "B3"]],
+    lead: [
+      "A4 - - C5 E5 - - D5 C5 - B4 - A4 - - -",
+      "F4 - A4 - C5 - - - D5 - C5 - A4 - - -",
+      "G4 - - C5 E5 - G5 - E5 - D5 - C5 - - -",
+      "B4 - D5 - G5 - - - F5 - E5 - D5 - - -",
+      "E5 - - A5 G5 - E5 - D5 - E5 - C5 - - -",
+      "A4 - C5 - F5 - - - E5 - D5 - C5 - - -",
+      "D5 - - G5 F5 - D5 - B4 - C5 - D5 - - -",
+      "E5 - - - G#5 - - - B5 - - - E5 - - -",
+    ],
+  },
+  undercurrent: {
+    bpm: 100, pad: true, drums: "k...s..hk.k.s...", bass: "x.....x.x...x.o.", arp: 2,
+    chords: [["D3", "F3", "A3"], ["Bb2", "D3", "F3"], ["F3", "A3", "C4"], ["C3", "E3", "G3"], ["D3", "F3", "A3"], ["G3", "Bb3", "D4"], ["A3", "C#4", "E4"], ["A3", "C#4", "E4"]],
+    lead: [
+      "D5 - - - F5 - E5 - D5 - A4 - - - - -",
+      "Bb4 - D5 - F5 - - - E5 - D5 - C5 - - -",
+      "A4 - C5 - F5 - - - G5 - F5 - E5 - - -",
+      "E5 - - - G5 - - - C5 - - - . . . .",
+      "D5 - F5 - A5 - - - G5 - F5 - E5 - D5 -",
+      "Bb4 - D5 - G5 - - - F5 - E5 - D5 - - -",
+      "C#5 - E5 - A5 - - - G5 - E5 - C#5 - - -",
+      "A4 - - - - - - - . . . . . . . .",
+    ],
+  },
+  glimmer: {
+    bpm: 126, pad: false, drums: "k.hhs.hhk.hks.hh", bass: "x.xox.xox.xox.xo", arp: 1,
+    chords: [["E3", "G3", "B3"], ["C3", "E3", "G3"], ["D3", "F#3", "A3"], ["B2", "D#3", "F#3"], ["E3", "G3", "B3"], ["C3", "E3", "G3"], ["A2", "C3", "E3"], ["B2", "D#3", "F#3"]],
+    lead: [
+      "E5 . E5 G5 B5 - A5 G5 F#5 - E5 - D5 - E5 -",
+      "C5 - E5 - G5 - - - F#5 - E5 - D5 - C5 -",
+      "D5 . D5 F#5 A5 - G5 F#5 E5 - D5 - C5 - D5 -",
+      "B4 - D#5 - F#5 - - - B5 - - - A5 - F#5 -",
+      "G5 - F#5 - E5 - B4 - E5 - G5 - B5 - - -",
+      "C6 - B5 - G5 - E5 - G5 - - - E5 - - -",
+      "A5 - G5 - E5 - C5 - D5 - E5 - F#5 - - -",
+      "B5 - - - F#5 - - - D#5 - - - B4 - - -",
+    ],
+  },
+};
+// one-shot jingles: [note, startStep, lengthSteps]
+const JINGLES = {
+  intro: { bpm: 140, notes: [["E4", 0, 2], ["A4", 2, 2], ["C5", 4, 2], ["E5", 6, 6], ["A3", 0, 12, "bass"]] },
+  clear: { bpm: 150, notes: [["C5", 0, 2], ["E5", 2, 2], ["G5", 4, 2], ["C6", 6, 4], ["B5", 10, 2], ["C6", 12, 8], ["C3", 0, 6, "bass"], ["G3", 6, 6, "bass"], ["C3", 12, 8, "bass"]] },
+  death: { bpm: 140, notes: [["E5", 0, 2], ["D#5", 2, 2], ["D5", 4, 2], ["C#5", 6, 6], ["A2", 0, 12, "bass"]] },
+  over: { bpm: 90, notes: [["A4", 0, 4], ["G4", 4, 4], ["F4", 8, 4], ["E4", 12, 4], ["A3", 16, 12], ["A2", 0, 16, "bass"], ["E2", 16, 12, "bass"]] },
+  win: { bpm: 132, notes: [["C5", 0, 2], ["C5", 2, 1], ["C5", 3, 1], ["E5", 4, 4], ["G5", 8, 2], ["E5", 10, 2], ["G5", 12, 2], ["C6", 14, 10], ["C3", 0, 8, "bass"], ["F3", 8, 6, "bass"], ["G3", 14, 4, "bass"], ["C3", 18, 6, "bass"]] },
+};
+const LEVEL_SONGS = ["delve", "undercurrent", "glimmer", "delve", "undercurrent", "glimmer", "undercurrent", "glimmer"];
+
+const Music = (() => {
+  let enabled = store.get("music", true), song = null, name = "", step = 0, next = 0, timer = null, tempo = 1, escape = false;
+  const parsed = {};
+  function parse(s) {
+    if (parsed[s.name]) return parsed[s.name];
+    const lead = s.lead.map((bar) => {
+      const t = bar.trim().split(/\s+/), out = [];
+      for (let i = 0; i < 16; i++) {
+        const tok = t[i] || ".";
+        if (tok === "-" || tok === ".") { out.push(null); continue; }
+        let len = 1; while (t[i + len] === "-") len++;
+        out.push([nf(tok), len]);
+      }
+      return out;
+    });
+    return (parsed[s.name] = { lead, chords: s.chords.map((c) => c.map(nf)) });
+  }
+  function voiceLead(f, t, d) { Sound.tone(f, d, { at: t, type: "square", vol: 0.075, lp: 2600, vib: 0.006, attack: 0.01, sustain: true, release: 0.08, bus: Sound.mus, rev: 0.35 }); Sound.tone(f, d, { at: t, type: "triangle", vol: 0.07, detune: 6, sustain: true, release: 0.08, bus: Sound.mus }); }
+  function voiceBass(f, t, d) { Sound.tone(f, d, { at: t, type: "triangle", vol: 0.22, sustain: true, release: 0.05, bus: Sound.mus }); Sound.tone(f, d, { at: t, type: "square", vol: 0.03, lp: 500, sustain: true, bus: Sound.mus }); }
+  function voiceArp(f, t, d) { Sound.tone(f, d, { at: t, type: "square", vol: 0.028, lp: 1800, lpTo: 600, bus: Sound.mus, rev: 0.25 }); }
+  function voicePad(fs, t, d) { for (const f of fs) { Sound.tone(f, d, { at: t, type: "sawtooth", vol: 0.018, lp: 900, attack: d * 0.3, release: d * 0.4, sustain: true, detune: -7, bus: Sound.mus, rev: 0.6 }); Sound.tone(f, d, { at: t, type: "sawtooth", vol: 0.018, lp: 900, attack: d * 0.3, release: d * 0.4, sustain: true, detune: 7, bus: Sound.mus }); } }
+  function drum(ch, t) {
+    if (ch === "k") { Sound.tone(150, 0.18, { at: t, type: "sine", vol: 0.32, slide: 0.27, slideTime: 0.12, bus: Sound.mus }); }
+    else if (ch === "s") { Sound.noise(0.14, { at: t, type: "bandpass", f: 1800, q: 0.8, vol: 0.13, bus: Sound.mus, rev: 0.3 }); Sound.tone(190, 0.08, { at: t, type: "triangle", vol: 0.08, bus: Sound.mus }); }
+    else if (ch === "h") { Sound.noise(0.035, { at: t, f: 7000, vol: 0.045, bus: Sound.mus }); }
+    else if (ch === "o") { Sound.noise(0.16, { at: t, f: 6000, vol: 0.04, bus: Sound.mus }); }
+  }
+  function schedule(st, t) {
+    const p = parse(song), bars = song.lead.length, bar = Math.floor(st / 16) % bars, i = st % 16;
+    const sixteenth = 60 / (song.bpm * tempo) / 4, chord = p.chords[bar % p.chords.length];
+    const ld = p.lead[bar][i];
+    if (ld) voiceLead(escape ? ld[0] : ld[0], t, ld[1] * sixteenth * 0.95);
+    if (song.bass) { const b = song.bass[i]; if (b === "x") voiceBass(chord[0] / 2, t, sixteenth * 1.8); else if (b === "o") voiceBass(chord[0], t, sixteenth * 1.2); }
+    if (song.arp && i % song.arp === 0) voiceArp(chord[(i / song.arp) % chord.length] * 2, t, sixteenth * song.arp * 0.9);
+    if (song.pad && i === 0) voicePad(chord, t, sixteenth * 16);
+    if (song.drums) drum(song.drums[i], t);
+    if (escape) { if (i % 2 === 1) drum("h", t); if (i === 8 && !song.drums) drum("k", t); }
+  }
+  function tick() {
+    const ac = Sound.ac; if (!ac || !song) return;
+    if (next < ac.currentTime - 0.25) next = ac.currentTime + 0.05; // tab was asleep: resync
+    while (next < ac.currentTime + 0.15) {
+      schedule(step, next);
+      next += 60 / (song.bpm * tempo) / 4;
+      step = (step + 1) % (song.lead.length * 16);
+    }
   }
   return {
-    unlock() { if (ensure() && ac.state === "suspended") ac.resume(); },
-    toggle() { muted = !muted; store.set("muted", muted); if (ensure()) master.gain.value = muted ? 0 : 0.35; return muted; },
-    get muted() { return muted; },
-    dig() { noise(0.18, 0.25, 600); tone(140, 0.12, "triangle", 0.25, -60); },
-    fizzle() { tone(220, 0.15, "sawtooth", 0.12, -120); },
-    gem(c) { const b = 660 * Math.pow(1.122, Math.min(c, 6)); tone(b, 0.09, "triangle", 0.25); tone(b * 1.5, 0.14, "triangle", 0.2, 0, 0.06); },
-    trap() { tone(300, 0.08, "square", 0.15, 200); },
-    crush() { noise(0.25, 0.3, 200); tone(90, 0.3, "square", 0.2, -40); },
-    die() { tone(520, 0.6, "sawtooth", 0.25, -440); noise(0.4, 0.2, 300); },
-    flare() { noise(0.5, 0.25, 1500); tone(1200, 0.5, "sine", 0.2, -800); },
-    portal() { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.5, "triangle", 0.18, 0, i * 0.08)); },
-    clear() { [523, 659, 784, 659, 784, 1046].forEach((f, i) => tone(f, 0.22, "square", 0.14, 0, i * 0.11)); },
-    step() { tone(90 + Math.random() * 30, 0.03, "triangle", 0.05); },
+    get enabled() { return enabled; },
+    toggle() { enabled = !enabled; store.set("music", enabled); if (!enabled) this.stop(); return enabled; },
+    play(n) {
+      if (!enabled || !Sound.ensure()) return;
+      if (song && name === n) return;
+      this.stop();
+      song = SONGS[n]; song.name = n; name = n; step = 0; tempo = 1; escape = false;
+      next = Sound.ac.currentTime + 0.1;
+      timer = setInterval(tick, 25); tick();
+    },
+    stop() { if (timer) clearInterval(timer); timer = null; song = null; name = ""; },
+    setEscape(on) { escape = on; tempo = on ? 1.14 : 1; },
+    jingle(n) {
+      if (!enabled || !Sound.ensure()) return;
+      this.stop();
+      const j = JINGLES[n], s16 = 60 / j.bpm / 4, t0 = Sound.ac.currentTime + 0.05;
+      for (const [note, st, len, kind] of j.notes) {
+        const f = nf(note), t = t0 + st * s16, d = len * s16 * 0.95;
+        if (kind === "bass") voiceBass(f, t, d); else { voiceLead(f, t, d); Sound.tone(f * 2, d, { at: t, type: "sine", vol: 0.03, bus: Sound.mus, rev: 0.5 }); }
+      }
+    },
+    get current() { return name; },
   };
 })();
 
@@ -80,8 +304,9 @@ const KEYMAP = {
   ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right",
   ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down",
 };
+function audioKick() { Sound.unlock(); if (state === "title" && !Music.current) Music.play("title"); }
 addEventListener("keydown", (e) => {
-  Sound.unlock();
+  audioKick();
   if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = true; e.preventDefault(); }
   if (e.repeat) return;
   switch (e.code) {
@@ -91,22 +316,25 @@ addEventListener("keydown", (e) => {
     case "Enter": onConfirm(); break;
     case "KeyP": case "Escape": togglePause(); break;
     case "KeyR": if (state === "play") killPlayer("restart"); break;
-    case "KeyM": Sound.toggle(); break;
+    case "KeyM": syncAudioButtons(Sound.toggle()); break;
+    case "KeyN": Music.toggle(); syncAudioButtons(); if (Music.enabled) resumeMusic(); break;
   }
   if (state === "title") {
+    const before = titleLevel;
     if (e.code === "ArrowLeft") titleLevel = Math.max(0, titleLevel - 1);
     if (e.code === "ArrowRight") titleLevel = Math.min(unlocked, titleLevel + 1);
+    if (before !== titleLevel) Sound.blip();
   }
 });
 addEventListener("keyup", (e) => { if (KEYMAP[e.code]) keys[KEYMAP[e.code]] = false; });
 addEventListener("blur", () => { for (const k in keys) keys[k] = false; if (state === "play") togglePause(); });
-canvas.addEventListener("pointerdown", () => { Sound.unlock(); if (state !== "play") onConfirm(); });
+canvas.addEventListener("pointerdown", () => { audioKick(); if (state !== "play") onConfirm(); });
 
 // touch pad
 document.querySelectorAll("[data-key]").forEach((b) => {
   const k = b.dataset.key;
   const on = (e) => {
-    e.preventDefault(); Sound.unlock();
+    e.preventDefault(); audioKick();
     if (k in keys) keys[k] = true;
     if (state !== "play") onConfirm(); else if (k in press) press[k] = true;
     b.classList.add("on");
@@ -116,8 +344,18 @@ document.querySelectorAll("[data-key]").forEach((b) => {
   b.addEventListener("pointerup", off); b.addEventListener("pointercancel", off); b.addEventListener("pointerleave", off);
 });
 document.getElementById("pauseBtn")?.addEventListener("click", () => togglePause());
-if (Sound.muted && document.getElementById("muteBtn")) document.getElementById("muteBtn").textContent = "🔇";
-document.getElementById("muteBtn")?.addEventListener("click", (e) => { e.currentTarget.textContent = Sound.toggle() ? "🔇" : "🔊"; });
+document.getElementById("muteBtn")?.addEventListener("click", () => { audioKick(); syncAudioButtons(Sound.toggle()); });
+document.getElementById("musicBtn")?.addEventListener("click", () => { audioKick(); Music.toggle(); syncAudioButtons(); if (Music.enabled) resumeMusic(); });
+function syncAudioButtons() {
+  const m = document.getElementById("muteBtn"), b = document.getElementById("musicBtn");
+  if (m) m.textContent = Sound.muted ? "🔇" : "🔊";
+  if (b) { b.textContent = "🎵"; b.style.opacity = Music.enabled ? "1" : "0.35"; }
+}
+function resumeMusic() {
+  if (state === "title") Music.play("title");
+  else if (state === "play" || state === "paused") { Music.play(LEVEL_SONGS[levelIndex % LEVEL_SONGS.length]); Music.setEscape(exitOpen); }
+}
+syncAudioButtons();
 
 // ---------------------------------------------------------------- utils
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -233,10 +471,11 @@ function updatePlayer(dt) {
   const onL = isLadder(p.x, p.y), onR = isRope(p.x, p.y);
   p.hang = onR && !onL; p.climb = onL;
   if (!onL && !onR && !supported(p.x, p.y, p)) {
-    if (!p.falling) p.fallFrom = p.y;
+    if (!p.falling) { p.fallFrom = p.y; Sound.fall(); }
     p.falling = true; startMove(p, 0, 1, FALL); return;
   }
-  if (p.falling) { p.falling = false; puff(p.x + 0.5, p.y + 1, 4, "rgba(200,190,170,"); }
+  if (p.falling) { p.falling = false; puff(p.x + 0.5, p.y + 1, 4, "rgba(200,190,170,"); if (!onL && !onR) Sound.land(p.y - p.fallFrom); }
+  if (p.overheat <= 0 && p.wasHot) { p.wasHot = false; Sound.ready(); }
 
   if (press.digL || press.digR) { const d = press.digL ? -1 : 1; press.digL = press.digR = false; if (tryDig(d)) return; }
   if (press.flare) { press.flare = false; useFlare(); }
@@ -250,7 +489,9 @@ function updatePlayer(dt) {
 
 function onPlayerArrive() {
   const p = player;
-  if (!p.falling && !p.climb && !p.hang && Math.random() < 0.5) Sound.step();
+  if (p.falling) { if (base(p.x, p.y) === "X") Sound.crumble(); }
+  else if (p.mdx) { if (isRope(p.x, p.y)) Sound.rustle(); else Sound.step(); }
+  else if (p.mdy && (isLadder(p.x, p.y) || isLadder(p.x, p.y - p.mdy))) Sound.climb();
   const k = key(p.x, p.y);
   if (crystals.has(k)) collectCrystal(p.x, p.y);
   if (exitOpen && p.x === exitPos.x && p.y === exitPos.y) levelClear();
@@ -270,7 +511,7 @@ function collectCrystal(x, y) {
 
 function checkAllCollected() {
   if (!exitOpen && crystalsLeft() === 0) {
-    exitOpen = true; flash = 0.6; Sound.portal();
+    exitOpen = true; flash = 0.6; Sound.portal(); Music.setEscape(true);
     floater(exitPos.x + 0.5, exitPos.y + 1, "PORTAL OPEN", "#9ff");
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (grid[y][x] === "S") sparkle(x + 0.5, y + 0.5, 4, 185);
   }
@@ -285,7 +526,7 @@ function tryDig(d) {
   if (!ok) { Sound.fizzle(); p.digT = 0.08; return false; }
   holes.set(key(tx, ty), { x: tx, y: ty, state: "opening", t: 0, occ: null });
   p.heat += HEAT_PER_DIG;
-  if (p.heat >= 100) { p.heat = 100; p.overheat = OVERHEAT; floater(p.x + 0.5, p.y - 0.2, "OVERHEAT", "#f86"); }
+  if (p.heat >= 100) { p.heat = 100; p.overheat = OVERHEAT; p.wasHot = true; floater(p.x + 0.5, p.y - 0.2, "OVERHEAT", "#f86"); Sound.overheat(); }
   p.digT = 0.22;
   Sound.dig();
   puff(tx + 0.5, ty + 0.3, 12, `hsla(${pal.rock},${pal.sat}%,55%,`);
@@ -301,7 +542,7 @@ function useFlare() {
   sparkle(p.fx + 0.5, p.fy + 0.5, 40, 50);
   for (const e of enemies) {
     if (!e.alive) continue;
-    if (Math.hypot(e.fx - p.fx, e.fy - p.fy) <= FLARE_RADIUS) { e.stun = FLARE_STUN; floater(e.fx + 0.5, e.fy, "STUNNED", "#ffd27a"); }
+    if (Math.hypot(e.fx - p.fx, e.fy - p.fy) <= FLARE_RADIUS) { e.stun = FLARE_STUN; Sound.stun(); floater(e.fx + 0.5, e.fy, "STUNNED", "#ffd27a"); }
   }
 }
 
@@ -310,9 +551,14 @@ function updateHoles(dt) {
   for (const [k, h] of holes) {
     h.t += dt;
     if (h.state === "opening" && h.t >= HOLE_OPENING) { h.state = "open"; h.t = 0; }
-    else if (h.state === "open" && h.t >= HOLE_OPEN) { h.state = "closing"; h.t = 0; }
+    else if (h.state === "open" && h.t >= HOLE_OPEN) { h.state = "closing"; h.t = 0; Sound.holeClosing(); }
+    else if (h.state === "open" && h.t > HOLE_OPEN - 1.6) {
+      const u = (h.t - (HOLE_OPEN - 1.6)) / 1.6;
+      if (!h.nextTick || h.t >= h.nextTick) { Sound.holeTick(u); h.nextTick = h.t + 0.32 - 0.24 * u; }
+    }
     else if (h.state === "closing" && h.t >= HOLE_CLOSING) {
       holes.delete(k);
+      Sound.holeSeal();
       const p = player;
       if (Math.round(p.fx) === h.x && Math.round(p.fy) === h.y) killPlayer("crushed");
       for (const e of enemies) {
@@ -379,7 +625,7 @@ function updateEnemy(e, dt) {
     if (e.respawnT <= 0) {
       const s = spawnPoint();
       Object.assign(e, { x: s.x, y: s.y, fx: s.x, fy: s.y, alive: true, spawnT: 0.8, moving: false, falling: false, trapped: 0, stun: 0, escape: false });
-      sparkle(s.x + 0.5, s.y + 0.5, 14, 280);
+      sparkle(s.x + 0.5, s.y + 0.5, 14, 280); Sound.respawn();
     }
     return;
   }
@@ -396,7 +642,7 @@ function updateEnemy(e, dt) {
     if (e.trapped <= 0) {
       if (!isSolid(e.x, e.y - 1) && !enemyAt(e.x, e.y - 1, e)) {
         const h = holeAt(e.x, e.y); if (h) h.occ = null;
-        e.escape = true; startMove(e, 0, -1, e.speed * 0.7);
+        e.escape = true; startMove(e, 0, -1, e.speed * 0.7); Sound.escape();
       } else e.trapped = 0.4;
     }
     return;
@@ -420,7 +666,7 @@ function updateEnemy(e, dt) {
   if (e.carry) {
     e.carryT -= dt;
     if (e.carryT <= 0 && !onL && !onR && !hasCrystal(e.x, e.y) && base(e.x, e.y) === "." && staticSupport(e.x, e.y) && !holeAt(e.x, e.y)) {
-      e.carry = false; crystals.add(key(e.x, e.y)); sparkle(e.x + 0.5, e.y + 0.5, 6, pal.gem);
+      e.carry = false; crystals.add(key(e.x, e.y)); sparkle(e.x + 0.5, e.y + 0.5, 6, pal.gem); Sound.clink();
     }
   }
 
@@ -445,7 +691,7 @@ function onEnemyArrive(e) {
     return;
   }
   if (!e.carry && hasCrystal(e.x, e.y) && Math.random() < 0.45) {
-    crystals.delete(key(e.x, e.y)); e.carry = true; e.carryT = rnd(1.5, 6);
+    crystals.delete(key(e.x, e.y)); e.carry = true; e.carryT = rnd(1.5, 6); Sound.snatch();
   }
 }
 
@@ -459,17 +705,18 @@ function beginLevel() {
   levelStartScore = score;
   press.digL = press.digR = press.flare = false;
   state = "intro"; stateT = 0;
+  Music.jingle("intro");
 }
 function killPlayer(reason) {
   if (state !== "play") return;
   player.dead = true; deathReason = reason;
   state = "dying"; stateT = 0; shake = 0.5;
-  Sound.die();
+  Sound.die(); Music.jingle("death");
   sparkle(player.fx + 0.5, player.fy + 0.5, 40, 15);
 }
 function afterDeath() {
   lives--;
-  if (lives <= 0) { state = "over"; stateT = 0; saveBest(); return; }
+  if (lives <= 0) { state = "over"; stateT = 0; saveBest(); Music.jingle("over"); return; }
   score = levelStartScore;
   beginLevel();
 }
@@ -478,27 +725,31 @@ function levelClear() {
   const timeBonus = Math.max(0, Math.round((150 - levelTime) * 10));
   clearInfo = { base: 1000, time: timeBonus };
   score += 1000 + timeBonus;
-  if (levelIndex % 2 === 1 && lives < 9) { lives++; clearInfo.life = true; }
+  if (levelIndex % 2 === 1 && lives < 9) { lives++; clearInfo.life = true; setTimeout(() => Sound.oneUp(), 1300); }
   unlocked = Math.max(unlocked, Math.min(LEVELS.length - 1, levelIndex + 1));
   store.set("unlocked", unlocked);
-  Sound.clear();
+  Sound.warp(); Music.jingle("clear");
   saveBest();
 }
 let clearInfo = {};
 function saveBest() { if (score > best) { best = score; store.set("best", best); } }
 function onConfirm() {
-  if (state === "title") startGame(titleLevel);
-  else if (state === "intro" && stateT > 0.3) { state = "play"; }
+  if (state === "title") { Sound.select(); startGame(titleLevel); }
+  else if (state === "intro" && stateT > 0.3) enterPlay();
   else if (state === "clear" && stateT > 0.8) {
     levelIndex++;
-    if (levelIndex >= LEVELS.length) { state = "win"; stateT = 0; saveBest(); }
+    if (levelIndex >= LEVELS.length) { state = "win"; stateT = 0; saveBest(); Music.jingle("win"); }
     else beginLevel();
   }
-  else if ((state === "over" || state === "win") && stateT > 1) { state = "title"; titleLevel = Math.min(unlocked, titleLevel); }
+  else if ((state === "over" || state === "win") && stateT > 1) { state = "title"; titleLevel = Math.min(unlocked, titleLevel); Music.play("title"); }
 }
 function togglePause() {
-  if (state === "play") state = "paused";
-  else if (state === "paused") state = "play";
+  if (state === "play") { state = "paused"; Sound.blip(); Sound.duck(true); }
+  else if (state === "paused") { state = "play"; Sound.blip(); Sound.duck(false); }
+}
+function enterPlay() {
+  state = "play";
+  Music.play(LEVEL_SONGS[levelIndex % LEVEL_SONGS.length]);
 }
 
 // ---------------------------------------------------------------- update
@@ -507,7 +758,7 @@ function update(dt) {
   if (flash > 0) flash -= dt;
   if (shake > 0) shake -= dt;
   updateFx(dt);
-  if (state === "intro" && stateT > 2.2) state = "play";
+  if (state === "intro" && stateT > 2.2) enterPlay();
   if (state === "dying" && stateT > 1.4) afterDeath();
   if (state !== "play") return;
 
@@ -939,7 +1190,7 @@ const isTouch = matchMedia("(pointer: coarse)").matches;
 const GO = isTouch ? "Tap to continue" : "Press Enter";
 function drawOverlay() {
   if (state === "intro") panel(LEVELS[levelIndex].name, [`Level ${levelIndex + 1} of ${LEVELS.length}`, `Collect ${crystalsLeft()} crystals, then reach the portal.`], isTouch ? "Tap to start" : "Press Enter to start");
-  else if (state === "paused") panel("Paused", ["P / Esc to resume", "R restarts the level (costs a life)", "M toggles sound"]);
+  else if (state === "paused") panel("Paused", ["P / Esc to resume", "R restarts the level (costs a life)", "M sound on/off   ·   N music on/off"]);
   else if (state === "dying" && stateT > 0.5) panel(deathReason === "crushed" ? "Sealed in rock!" : deathReason === "restart" ? "Restarting…" : "Caught by a gloomling!", [lives - 1 > 0 ? `${lives - 1} ${lives - 1 === 1 ? "life" : "lives"} left` : "No lives left"]);
   else if (state === "clear") panel("Level clear!", [`Clear bonus +${clearInfo.base}`, `Time bonus +${clearInfo.time}`, clearInfo.life ? "Extra life!" : `Score ${score}`], GO);
   else if (state === "over") panel("Game over", [`Score ${score}`, `Best ${best}`], GO);
@@ -966,7 +1217,7 @@ function drawTitle() {
 
   const ctrl = isTouch
     ? ["Use the on-screen pad to move and climb", "⟸ ⟹ dig left / right    ✦ flare stuns nearby gloomlings"]
-    : ["Arrows / WASD — move & climb      Z / X — dig left / right", "Space — flare (stuns nearby)    P — pause    M — sound"];
+    : ["Arrows / WASD — move & climb      Z / X — dig left / right", "Space — flare (stuns nearby)    P — pause    M — sound    N — music"];
   ctx.font = "15px 'Trebuchet MS', system-ui, sans-serif"; ctx.fillStyle = "#8f94c0";
   ctrl.forEach((l, i) => ctx.fillText(l, CW / 2, 340 + i * 24));
 
@@ -1009,7 +1260,7 @@ window.__delve = {
     return null;
   },
   q: { base, isSolid, isLadder, isRope, staticSupport, holeAt, navNeighbors, hasCrystal, W, H },
-  keys, press, step: (dt) => update(dt), render,
+  keys, press, step: (dt) => update(dt), render, Music, Sound,
 };
 requestAnimationFrame(frame);
 })();

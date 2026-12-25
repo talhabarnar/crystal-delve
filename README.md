@@ -25,6 +25,7 @@ When the rock grows back, anything still inside — gloomling or miner — is se
 | Pause | P or Esc | ⏸ |
 | Restart level (costs a life) | R | — |
 | Sound on / off | M | 🔊 |
+| Music on / off | N | 🎵 |
 
 ## What makes it different
 
@@ -36,9 +37,18 @@ The classic dig-and-trap formula is the starting point. Crystal Delve adds:
 - **Crumbling rock** – some rock looks solid but has hairline cracks. Step on it and you fall through.
 - **Glow-vines** – hang from them and shimmy across gaps, or drop down at any point.
 - **Time bonus and extra lives** – clear levels fast for bonus points; every second level gives an extra life.
+- **Adventure soundtrack** – an original synthesized score: a title theme and three level themes that switch to a faster “escape” mode once the portal opens, plus jingles for level start, clear, death, game over and victory. A cave reverb ties it all together.
+- **A sound for every action** – footsteps, ladder creaks, vine rustles, falling and landing, crumbling rock, the drill, rock that ticks faster and faster before it seals (listen for it when setting a trap), gloomlings getting trapped, escaping, crushed, respawning, snatching and dropping crystals, flares and the portal.
 - **Lighting** – your helmet lamp, the crystals and the portal light up a dark cave; each level has its own palette.
 
 8 hand-made levels, from a gentle start to the five-gloomling *Heart of the Delve*. Your progress and best score are saved in the browser.
+
+## Changelog
+
+- **1.1** – Full soundtrack and sound effects for every action; hole-closing audio warning; music toggle (N).
+- **1.0** – First release: 8 levels, drill heat, flares, combos, crumbling rock, glow-vines, dynamic lighting.
+
+All music and sound effects are generated live with the Web Audio API — there are no audio files, and every melody is an original composition.
 
 ## Running locally
 
