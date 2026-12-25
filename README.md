@@ -56,6 +56,7 @@ The classic dig-and-trap formula is the starting point. Crystal Delve adds:
 ## Changelog
 
 - **1.3** – Main menu; Endless Delve with generated, solver-checked caves; miner XP and levels; upgrade shop; two more themes (Jungle Ruins, Neon Abyss).
+- **1.4** – Graphics upgrade: sharp rendering on high-DPI screens, shaded stone and metal tiles, theme decor on ledges (moss, snow and icicles, magma seams, neon edges, crystal shards), parallax cave layers, light shafts and drifting fog, bloom and vignette, helmet lamp beam, character shadows and gloomling trails. A Graphics High/Low option in the menu; slow devices drop to 1x resolution automatically.
 - **1.2** – Drill through iron bedrock; dig from ladders and vines; a sound for every footstep, rung and vine grab (stereo, surface-aware); gloomling footsteps; two new visual themes.
 - **1.1** – Full soundtrack and sound effects for every action; hole-closing audio warning; music toggle (N).
 - **1.0** – First release: 8 levels, drill heat, flares, combos, crumbling rock, glow-vines, dynamic lighting.
