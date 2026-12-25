@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Crystal Delve</title>
+<meta name="description" content="Crystal Delve — an original dig-and-climb arcade game in your browser.">
+<meta name="theme-color" content="#05050c">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 2 27 12 22 29H10L5 12Z' fill='%2350d0f0' stroke='%23e0ffff' stroke-width='2'/></svg>">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: radial-gradient(ellipse at top, #141432 0%, #05050c 70%); color: #ccd; font-family: "Trebuchet MS", system-ui, sans-serif; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
+  #wrap { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: env(safe-area-inset-top) 8px env(safe-area-inset-bottom); }
+  canvas { display: block; max-width: 100%; max-height: calc(100vh - 16px); aspect-ratio: 896 / 564; border-radius: 10px; box-shadow: 0 0 0 1px #262850, 0 20px 60px rgba(0,0,0,.6), 0 0 80px rgba(80,180,240,.08); background: #05050c; image-rendering: auto; }
+  #corner { position: fixed; top: 10px; right: 12px; display: flex; gap: 6px; z-index: 5; }
+  #corner button { background: rgba(20,20,44,.8); color: #ccd; border: 1px solid #33365e; border-radius: 8px; padding: 4px 9px; font-size: 16px; cursor: pointer; }
+  #pad { display: none; width: 100%; max-width: 900px; justify-content: space-between; align-items: center; padding: 0 6px; }
+  .cluster { display: grid; gap: 6px; }
+  .dpad { grid-template-columns: repeat(3, 58px); grid-template-rows: repeat(2, 52px); }
+  .acts { grid-template-columns: repeat(3, 62px); grid-template-rows: 52px; }
+  #pad button { border: 1px solid #3a3d6a; background: rgba(28,28,60,.85); color: #dde; border-radius: 12px; font-size: 22px; font-weight: bold; touch-action: none; }
+  #pad button.on { background: rgba(80,180,240,.45); }
+  #pad .up { grid-column: 2; grid-row: 1; } #pad .left { grid-column: 1; grid-row: 2; } #pad .down { grid-column: 2; grid-row: 2; } #pad .right { grid-column: 3; grid-row: 2; }
+  @media (pointer: coarse) {
+    #pad { display: flex; }
+    canvas { max-height: calc(100vh - 140px); }
+  }
+  noscript { position: fixed; inset: 0; display: grid; place-items: center; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="896" height="564" aria-label="Crystal Delve game"></canvas>
+  <div id="pad" aria-hidden="true">
+    <div class="cluster dpad">
+      <button class="up" data-key="up">▲</button>
+      <button class="left" data-key="left">◀</button>
+      <button class="down" data-key="down">▼</button>
+      <button class="right" data-key="right">▶</button>
+    </div>
+    <div class="cluster acts">
+      <button data-key="digL" title="Dig left">⟸</button>
+      <button data-key="flare" title="Flare">✦</button>
+      <button data-key="digR" title="Dig right">⟹</button>
+    </div>
+  </div>
+</div>
+<div id="corner">
+  <button id="muteBtn" title="Sound (M)">🔊</button>
+  <button id="pauseBtn" title="Pause (P)">⏸</button>
+</div>
+<noscript>Crystal Delve needs JavaScript to run.</noscript>
+<script src="levels.js"></script>
+<script src="game.js"></script>
+</body>
+</html>

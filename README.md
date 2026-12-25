@@ -1,0 +1,80 @@
+# Crystal Delve
+
+**Dig. Climb. Outwit the gloomlings. Bring the light home.**
+
+Crystal Delve is an original dig-and-climb arcade game that runs in any modern browser — no install, no build step, no dependencies.
+
+### ▶ [Play it here](https://talhabarnar.github.io/crystal-delve/)
+
+![Gameplay](docs/gameplay.jpg)
+
+## How to play
+
+You are a miner with a helmet lamp and a heat drill, deep in a cave full of glowing crystals.
+Collect **every crystal** on the level. When the last one is taken, a **crystal ladder** appears and the **portal** opens — reach it to clear the level.
+
+Gloomlings roam the caves and will chase you. Touching one costs a life.
+Use your drill to blast a hole in the rock next to you: a gloomling that walks into it is stuck for a few seconds, and you can walk right over its head.
+When the rock grows back, anything still inside — gloomling or miner — is sealed in.
+
+| Action | Keyboard | Touch |
+| --- | --- | --- |
+| Move / climb | Arrow keys or WASD | ◀ ▲ ▼ ▶ |
+| Dig left / right | Z / X (or Q / E) | ⟸ / ⟹ |
+| Flare | Space | ✦ |
+| Pause | P or Esc | ⏸ |
+| Restart level (costs a life) | R | — |
+| Sound on / off | M | 🔊 |
+
+## What makes it different
+
+The classic dig-and-trap formula is the starting point. Crystal Delve adds:
+
+- **Drill heat** – every dig heats your drill. Dig too fast and it overheats, locking you out for a moment. Plan your holes.
+- **Flare** – one per level. It stuns every gloomling nearby for a few seconds; stunned gloomlings are harmless.
+- **Crystal combos** – grab crystals in quick succession for up to ×5 points.
+- **Crumbling rock** – some rock looks solid but has hairline cracks. Step on it and you fall through.
+- **Glow-vines** – hang from them and shimmy across gaps, or drop down at any point.
+- **Time bonus and extra lives** – clear levels fast for bonus points; every second level gives an extra life.
+- **Lighting** – your helmet lamp, the crystals and the portal light up a dark cave; each level has its own palette.
+
+8 hand-made levels, from a gentle start to the five-gloomling *Heart of the Delve*. Your progress and best score are saved in the browser.
+
+## Running locally
+
+Just open `index.html` in a browser, or serve the folder:
+
+```bash
+python3 -m http.server 8000
+# then visit http://localhost:8000
+```
+
+## Making levels
+
+Levels live in [`levels.js`](levels.js) as 28 × 16 text grids:
+
+```
+.  empty            #  diggable rock       @  bedrock (can't dig)
+H  ladder           -  glow-vine           X  crumbling rock
+S  crystal ladder (appears when all crystals are collected)
+$  crystal          P  player start        E  gloomling
+O  exit portal
+```
+
+After editing, check that every crystal and the exit can be reached:
+
+```bash
+node tools/check-levels.js
+```
+
+Tip: `index.html?level=5` starts straight at level 5.
+
+## Originality
+
+All code, artwork, sounds, level designs and names in this project were made from scratch for Crystal Delve. The game is inspired by the general genre of 1980s dig-and-climb arcade games. It does not use any code, graphics, sounds, levels or trademarks from those games.
+
+## License
+
+[MIT](LICENSE) © 2026 Talha Barnar
+
+**Disclaimer:** This software is provided "as is", without warranty of any kind. The author is not responsible for any damage, data loss or other problems that may result from using it. Use it at your own risk.
